@@ -116,12 +116,21 @@ def fill_month():
     residua fino a 1.0, così il vincolo di una giornata al giorno regge.
     """
     form = FillMonthForm()
-    progetti = Project.query.filter_by(status='Attivo').order_by(Project.name).all()
-    form.project_id.choices = [(p.id, '%s - %s' % (p.code, p.name)) for p in progetti]
+    # Tutti i contratti, anche chiusi, per poter compilare i mesi passati
+    progetti = Project.query.order_by(Project.start_date.desc()).all()
+    form.project_id.choices = [(p.id, p.choice_label) for p in progetti]
 
     if request.method == 'GET':
         form.year.data = request.args.get('year', datetime.now().year, type=int)
         form.month.data = request.args.get('month', datetime.now().month, type=int)
+        # Proposta: il contratto attivo in vigore nel mese scelto
+        inizio = date(form.year.data, form.month.data, 1)
+        fine = date(form.year.data, form.month.data,
+                    calendar.monthrange(form.year.data, form.month.data)[1])
+        in_vigore = [p for p in progetti if p.overlaps(inizio, fine)]
+        in_vigore.sort(key=lambda p: p.status != 'Attivo')
+        if in_vigore:
+            form.project_id.data = in_vigore[0].id
 
     # Quante attività sono disponibili per ogni area, per mostrarlo nel form
     disponibili = {
@@ -155,6 +164,15 @@ def fill_month():
             return render_template('admin/fill_month.html', title='Compila Mese',
                                    form=form, disponibili=disponibili)
 
+        inizio = date(year, month, 1)
+        fine = date(year, month, calendar.monthrange(year, month)[1])
+        if not progetto.overlaps(inizio, fine):
+            flash("Il contratto %s (%s) non e' in vigore in %02d/%d: scegli "
+                  "quello valido per il mese." % (progetto.code, progetto.period_label,
+                                                  month, year), 'danger')
+            return render_template('admin/fill_month.html', title='Compila Mese',
+                                   form=form, disponibili=disponibili)
+
         # Giornate già registrate nel mese, per non superare 1.0 al giorno
         prenotate = {}
         for e in TimesheetEntry.query.filter(
@@ -166,6 +184,9 @@ def fill_month():
         for giorno in range(1, calendar.monthrange(year, month)[1] + 1):
             work_date = date(year, month, giorno)
             if work_date.weekday() >= 5:
+                continue
+            # Fuori dal periodo del contratto la giornata non sarebbe fatturata
+            if not progetto.is_valid_on(work_date):
                 continue
 
             residuo = 1.0 - prenotate.get(work_date, 0.0)

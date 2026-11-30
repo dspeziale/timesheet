@@ -11,13 +11,14 @@
         </div>
     </div>
     <div class="card-body">
-        <table class="table table-bordered table-striped datatable">
+        <table class="table table-bordered table-striped datatable" data-order='[[3, "desc"]]'>
             <thead>
                 <tr>
                     <th>Codice</th>
                     <th>Nome</th>
                     <th>Cliente</th>
                     <th>Periodo</th>
+                    <th class="text-end">Tariffa</th>
                     <th>Stato</th>
                     <th>Azioni</th>
                 </tr>
@@ -25,20 +26,30 @@
             <tbody>
                 {% for project in projects %}
                 <tr>
-                    <td>{{ project.code }}</td>
+                    <td>
+                        {{ project.code }}
+                        {% if project.previous_project %}
+                        <div class="small text-muted">rinnova {{ project.previous_project.code }}</div>
+                        {% endif %}
+                    </td>
                     <td>{{ project.name }}</td>
                     <td>{{ project.customer.company_name }}</td>
-                    <td>
+                    <td data-order="{{ project.start_date.isoformat() }}">
                         {{ project.start_date.strftime('%d/%m/%Y') }} - 
                         {{ project.end_date.strftime('%d/%m/%Y') if project.end_date else 'In corso' }}
                     </td>
+                    <td class="text-end text-nowrap" data-order="{{ project.daily_rate }}">€ {{ project.daily_rate|format_currency }}</td>
                     <td>
                         <span class="badge {{ 'text-bg-success' if project.status == 'Attivo' else 'text-bg-secondary' }}">
                             {{ project.status }}
                         </span>
                     </td>
-                    <td>
-                        <a href="{{ url_for('projects.edit', id=project.id) }}" class="btn btn-warning btn-sm">
+                    <td class="text-nowrap">
+                        <a href="{{ url_for('projects.renew', id=project.id) }}" class="btn btn-info btn-sm"
+                           title="Rinnova contratto: nuova commessa da una data, questa viene chiusa e conserva lo storico">
+                            <i class="bi bi-arrow-repeat"></i>
+                        </a>
+                        <a href="{{ url_for('projects.edit', id=project.id) }}" class="btn btn-warning btn-sm" title="Modifica">
                             <i class="bi bi-pencil"></i>
                         </a>
                         <form action="{{ url_for('projects.delete', id=project.id) }}" method="POST" class="d-inline">

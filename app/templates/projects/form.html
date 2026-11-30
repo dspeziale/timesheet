@@ -8,6 +8,23 @@
     <form method="POST" action="">
         {{ form.hidden_tag() }}
         <div class="card-body">
+            {% if renew_from %}
+            <div class="alert alert-info">
+                <i class="bi bi-arrow-repeat"></i>
+                Stai creando il contratto che sostituisce <strong>{{ renew_from.code }} - {{ renew_from.name }}</strong>
+                ({{ renew_from.period_label }}, € {{ renew_from.daily_rate|format_currency }}/giorno).
+                Al salvataggio il vecchio contratto viene chiuso il giorno prima della
+                <strong>Data Inizio</strong> qui sotto: le giornate gia' lavorate restano sul vecchio
+                contratto con la sua tariffa, quindi lo storico e i riepiloghi passati non cambiano.
+            </div>
+            {% elif project and project.timesheets.count() %}
+            <div class="alert alert-warning small">
+                <i class="bi bi-exclamation-triangle"></i>
+                Questa commessa ha giornate registrate: cambiare la tariffa modifica anche i riepiloghi
+                dei mesi passati. Se e' cambiato il contratto usa
+                <a href="{{ url_for('projects.renew', id=project.id) }}" class="alert-link">Rinnova contratto</a>.
+            </div>
+            {% endif %}
             <div class="row">
                 <div class="col-md-6">
                     <div class="mb-3">

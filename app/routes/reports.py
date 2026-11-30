@@ -211,12 +211,184 @@ def _monthly_summary(year, month):
 
     return {
         'timesheets': timesheets,
+        'projects': projects,
         'summary': summary,
         'expense_rows': expense_rows,
         'total_general': total_general,
         'total_expenses': total_expenses,
         'total_with_expenses': total_general + total_expenses,
     }
+
+MESI_BREVI = ('Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu',
+              'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic')
+
+
+def _annual_summary(year):
+    """Riepilogo dell'anno per cliente, costruito sommando i riepiloghi mensili.
+
+    Si parte da _monthly_summary per ogni mese, cosi' i totali coincidono con
+    quanto fatturato mese per mese. Per ogni cliente si tiene anche il dettaglio
+    dei contratti (commesse): un rinnovo a meta' anno compare come due righe
+    distinte, ognuna con la sua tariffa, e lo storico resta leggibile.
+    """
+    customers = {}
+    month_totals = [0.0] * 12
+
+    for month in range(1, 13):
+        data = _monthly_summary(year, month)
+        expenses_by_project = {}
+        for r in data['expense_rows']:
+            pid = r['project'].id
+            expenses_by_project[pid] = expenses_by_project.get(pid, 0.0) + r['total']
+
+        for row in data['summary']:
+            cust = row['customer']
+            c = customers.setdefault(cust.id, {
+                'customer': cust,
+                'months': [0.0] * 12,
+                'days': 0.0,
+                'compensi': 0.0,
+                'expenses': 0.0,
+                'total': 0.0,
+                'contracts': {},
+            })
+            c['months'][month - 1] += row['total_with_expenses']
+            c['days'] += float(row['days'])
+            c['compensi'] += float(row['total'])
+            c['expenses'] += float(row['expenses'])
+            c['total'] += float(row['total_with_expenses'])
+            month_totals[month - 1] += row['total_with_expenses']
+
+        for it in data['projects']:
+            project = it['project']
+            c = customers[it['customer'].id]
+            k = c['contracts'].setdefault(project.id, {
+                'project': project,
+                'rate': float(project.daily_rate or 0),
+                'days': 0.0,
+                'compensi': 0.0,
+                'expenses': 0.0,
+                'first_month': month,
+                'last_month': month,
+            })
+            k['days'] += float(it['days'])
+            k['compensi'] += float(it['total'])
+            k['expenses'] += expenses_by_project.get(project.id, 0.0)
+            k['last_month'] = month
+
+    rows = []
+    grand_total = sum(c['total'] for c in customers.values())
+    for c in customers.values():
+        c['contracts'] = sorted(c['contracts'].values(),
+                                key=lambda k: (k['project'].start_date, k['project'].code))
+        c['months_billed'] = sum(1 for v in c['months'] if v)
+        # Tariffa media effettiva: utile quando nell'anno cambia il contratto
+        c['avg_rate'] = c['compensi'] / c['days'] if c['days'] else 0.0
+        c['share'] = c['total'] / grand_total * 100 if grand_total else 0.0
+        rows.append(c)
+    rows.sort(key=lambda c: -c['total'])
+
+    return {
+        'year': year,
+        'rows': rows,
+        'month_totals': month_totals,
+        'days': sum(c['days'] for c in rows),
+        'compensi': sum(c['compensi'] for c in rows),
+        'expenses': sum(c['expenses'] for c in rows),
+        'total': grand_total,
+    }
+
+
+def _years_with_data():
+    """Anni con almeno una giornata registrata, dal piu' recente."""
+    anni = db.session.query(
+        db.extract('year', TimesheetEntry.work_date).label('anno')
+    ).distinct().all()
+    return sorted({int(a.anno) for a in anni if a.anno is not None}, reverse=True)
+
+
+@reports_bp.route('/annual', methods=['GET'])
+@login_required
+def annual():
+    year = request.args.get('year', datetime.now().year, type=int)
+
+    data = _annual_summary(year)
+    previous = _annual_summary(year - 1)
+    prev_by_customer = {c['customer'].id: c for c in previous['rows']}
+
+    for c in data['rows']:
+        prev = prev_by_customer.get(c['customer'].id)
+        c['prev_total'] = prev['total'] if prev else 0.0
+        c['delta_pct'] = ((c['total'] - c['prev_total']) / c['prev_total'] * 100
+                          if c['prev_total'] else None)
+
+    # Clienti fatturati l'anno prima e non in questo: restano visibili nel confronto
+    current_ids = {c['customer'].id for c in data['rows']}
+    lost = [p for p in previous['rows'] if p['customer'].id not in current_ids]
+
+    years = sorted(set(_years_with_data()) | {year}, reverse=True)
+
+    return render_template('reports/annual.html',
+                           title='Riepilogo Annuale',
+                           year=year,
+                           years=years,
+                           data=data,
+                           previous=previous,
+                           lost=lost,
+                           mesi=MESI_BREVI)
+
+
+@reports_bp.route('/annual/export_excel', methods=['GET'])
+@login_required
+def export_annual_excel():
+    year = request.args.get('year', datetime.now().year, type=int)
+    data = _annual_summary(year)
+
+    clienti = []
+    for c in data['rows']:
+        riga = {'Cliente': c['customer'].company_name,
+                'P.IVA': c['customer'].vat_number or ''}
+        for i, nome in enumerate(MESI_BREVI):
+            riga[nome] = round(c['months'][i], 2)
+        riga.update({
+            'Giornate': c['days'],
+            'Compensi': round(c['compensi'], 2),
+            'Spese Trasferta': round(c['expenses'], 2),
+            'Totale': round(c['total'], 2),
+            'Tariffa Media': round(c['avg_rate'], 2),
+            'Quota %': round(c['share'], 1),
+        })
+        clienti.append(riga)
+
+    contratti = []
+    for c in data['rows']:
+        for k in c['contracts']:
+            p = k['project']
+            contratti.append({
+                'Cliente': c['customer'].company_name,
+                'Commessa': p.code,
+                'Progetto': p.name,
+                'Inizio Contratto': p.start_date,
+                'Fine Contratto': p.end_date,
+                'Rinnova': p.previous_project.code if p.previous_project else '',
+                'Mesi': '%s - %s' % (MESI_BREVI[k['first_month'] - 1],
+                                     MESI_BREVI[k['last_month'] - 1]),
+                'Tariffa': k['rate'],
+                'Giornate': k['days'],
+                'Compensi': round(k['compensi'], 2),
+                'Spese Trasferta': round(k['expenses'], 2),
+                'Totale': round(k['compensi'] + k['expenses'], 2),
+            })
+
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        pd.DataFrame(clienti).to_excel(writer, index=False, sheet_name='Clienti')
+        pd.DataFrame(contratti).to_excel(writer, index=False, sheet_name='Contratti')
+    output.seek(0)
+    return send_file(output, as_attachment=True,
+                     download_name='riepilogo_annuale_%d.xlsx' % year,
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
 
 @reports_bp.route('/monthly', methods=['GET'])
 @login_required

@@ -36,6 +36,45 @@ def _segnala_errori(form):
             flash('%s: %s' % (etichetta, errore), 'danger')
 
 
+def _project_choices():
+    """Tutte le commesse, anche quelle chiuse: servono per correggere le
+    giornate dei mesi passati. Il form mostra solo i contratti in vigore nella
+    data scelta, grazie ai periodi di validita' restituiti insieme."""
+    progetti = Project.query.order_by(Project.start_date.desc()).all()
+    periodi = {
+        p.id: {
+            'start': p.start_date.isoformat() if p.start_date else None,
+            'end': p.end_date.isoformat() if p.end_date else None,
+        }
+        for p in progetti
+    }
+    return progetti, periodi
+
+
+def _default_project(projects, work_date):
+    """Il contratto in vigore nella data, preferendo il piu' recente."""
+    for p in projects:  # gia' ordinati per data inizio decrescente
+        if p.status == 'Attivo' and p.is_valid_on(work_date):
+            return p.id
+    for p in projects:
+        if p.is_valid_on(work_date):
+            return p.id
+    return None
+
+
+def _check_project_date(project_id, work_date):
+    """Messaggio d'errore se la commessa non e' in vigore nella data: la
+    giornata resterebbe fuori dal periodo fatturato del contratto."""
+    progetto = db.session.get(Project, project_id)
+    if progetto is None:
+        return 'Progetto non valido.'
+    if not progetto.is_valid_on(work_date):
+        return ("Il %s la commessa %s non e' in vigore (contratto %s): scegli "
+                "il contratto valido per quella data."
+                % (work_date.strftime('%d/%m/%Y'), progetto.code, progetto.period_label))
+    return None
+
+
 def _project_trasferta_rates(projects):
     """Spese di trasferta configurate su ogni commessa, per la proposta nel form."""
     return {
@@ -67,10 +106,26 @@ def index():
 @login_required
 def add():
     form = TimesheetForm()
-    active_projects = Project.query.filter_by(status='Attivo').all()
-    form.project_id.choices = [(p.id, p.name) for p in active_projects]
-    trasferta_rates = _project_trasferta_rates(active_projects)
+
+    # Data preselezionata (es. clic su un giorno del calendario), fallback a oggi
+    preset = None
+    date_arg = request.args.get('date')
+    if date_arg:
+        try:
+            preset = datetime.strptime(date_arg, '%Y-%m-%d').date()
+        except ValueError:
+            preset = None
+    preset = preset or datetime.today().date()
+
+    projects, project_periods = _project_choices()
+    form.project_id.choices = [(p.id, p.choice_label) for p in projects]
+    trasferta_rates = _project_trasferta_rates(projects)
     _popola_attivita(form)
+
+    def _render():
+        return render_template('timesheets/form.html', title='Nuovo Timesheet', form=form,
+                               trasferta_rates=trasferta_rates,
+                               project_periods=project_periods)
 
     if form.validate_on_submit():
         # Check max 1.0 day per date
@@ -84,7 +139,7 @@ def add():
 
         if current_total + days_to_add > 1.0:
             flash(f'Errore: per il {work_date.strftime("%d/%m/%Y")} risultano già {current_total} giornate registrate. Non è possibile superare 1.0.', 'danger')
-            return render_template('timesheets/form.html', title='Nuovo Timesheet', form=form, trasferta_rates=trasferta_rates)
+            return _render()
 
         # Se ferie: azzera tutti gli altri campi. Altrimenti progetto e attività sono obbligatori.
         activity_id = None
@@ -92,12 +147,16 @@ def add():
         if not is_ferie:
             if not form.project_id.data:
                 flash('Seleziona un progetto oppure spunta Ferie.', 'danger')
-                return render_template('timesheets/form.html', title='Nuovo Timesheet', form=form, trasferta_rates=trasferta_rates)
+                return _render()
             activity_name_input = (form.activity_name.data or '').strip()
             if not activity_name_input:
                 flash("L'attività è obbligatoria per le giornate lavorate.", 'danger')
-                return render_template('timesheets/form.html', title='Nuovo Timesheet', form=form, trasferta_rates=trasferta_rates)
+                return _render()
             project_id = form.project_id.data
+            errore = _check_project_date(project_id, work_date)
+            if errore:
+                flash(errore, 'danger')
+                return _render()
             activity = Activity.query.filter_by(name=activity_name_input).first()
             if not activity:
                 activity = Activity(name=activity_name_input)
@@ -129,18 +188,11 @@ def add():
         _segnala_errori(form)
 
     if request.method == 'GET':
-        # Data preselezionata (es. clic su un giorno del calendario), fallback a oggi
-        date_arg = request.args.get('date')
-        preset = None
-        if date_arg:
-            try:
-                preset = datetime.strptime(date_arg, '%Y-%m-%d').date()
-            except ValueError:
-                preset = None
-        form.work_date.data = preset or datetime.today().date()
+        form.work_date.data = preset
+        form.project_id.data = _default_project(projects, preset)
 
 
-    return render_template('timesheets/form.html', title='Nuovo Timesheet', form=form, trasferta_rates=trasferta_rates)
+    return _render()
 
 
 @timesheets_bp.route('/delete/<int:id>', methods=['POST'])
@@ -157,10 +209,15 @@ def delete(id):
 def edit(id):
     entry = TimesheetEntry.query.get_or_404(id)
     form = TimesheetForm()
-    active_projects = Project.query.filter_by(status='Attivo').all()
-    form.project_id.choices = [(p.id, p.name) for p in active_projects]
-    trasferta_rates = _project_trasferta_rates(active_projects)
+    projects, project_periods = _project_choices()
+    form.project_id.choices = [(p.id, p.choice_label) for p in projects]
+    trasferta_rates = _project_trasferta_rates(projects)
     _popola_attivita(form)
+
+    def _render():
+        return render_template('timesheets/form.html', title='Modifica Timesheet', form=form,
+                               trasferta_rates=trasferta_rates,
+                               project_periods=project_periods)
 
     if form.validate_on_submit():
         work_date = form.work_date.data
@@ -177,7 +234,7 @@ def edit(id):
 
         if current_total + days_to_add > 1.0:
             flash(f'Errore: per il {work_date.strftime("%d/%m/%Y")} risultano già {current_total} giornate registrate da altre voci. Non è possibile superare 1.0.', 'danger')
-            return render_template('timesheets/form.html', title='Modifica Timesheet', form=form, trasferta_rates=trasferta_rates)
+            return _render()
 
         # Se ferie: azzera tutti gli altri campi. Altrimenti progetto e attività sono obbligatori.
         activity_id = None
@@ -185,12 +242,16 @@ def edit(id):
         if not is_ferie:
             if not form.project_id.data:
                 flash('Seleziona un progetto oppure spunta Ferie.', 'danger')
-                return render_template('timesheets/form.html', title='Modifica Timesheet', form=form, trasferta_rates=trasferta_rates)
+                return _render()
             activity_name_input = (form.activity_name.data or '').strip()
             if not activity_name_input:
                 flash("L'attività è obbligatoria per le giornate lavorate.", 'danger')
-                return render_template('timesheets/form.html', title='Modifica Timesheet', form=form, trasferta_rates=trasferta_rates)
+                return _render()
             project_id = form.project_id.data
+            errore = _check_project_date(project_id, work_date)
+            if errore:
+                flash(errore, 'danger')
+                return _render()
             activity = Activity.query.filter_by(name=activity_name_input).first()
             if not activity:
                 activity = Activity(name=activity_name_input)
@@ -232,7 +293,7 @@ def edit(id):
         form.notes.data = entry.notes
 
         
-    return render_template('timesheets/form.html', title='Modifica Timesheet', form=form, trasferta_rates=trasferta_rates)
+    return _render()
 
 @timesheets_bp.route('/calendar', methods=['GET'])
 @login_required

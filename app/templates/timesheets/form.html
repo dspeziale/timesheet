@@ -163,6 +163,47 @@
         isFerie.addEventListener('change', applyFerieState);
         applyFerieState();
 
+        // --- Contratti: nel menu solo quelli in vigore nella data scelta ---
+        // Le date ISO (YYYY-MM-DD) si confrontano correttamente come stringhe.
+        const periods = {{ (project_periods or {})|tojson }};
+        const workDate = document.getElementById('work_date');
+
+        function validOn(projectId, day) {
+            const p = periods[projectId];
+            if (!p || !day) return true;
+            if (p.start && day < p.start) return false;
+            if (p.end && day > p.end) return false;
+            return true;
+        }
+
+        function filterProjects() {
+            if (!projectSelect || !workDate) return;
+            const day = workDate.value;
+            let firstValid = null;
+            Array.from(projectSelect.options).forEach(function(opt) {
+                if (!opt.value) return;
+                const ok = validOn(opt.value, day);
+                opt.hidden = !ok;
+                opt.disabled = !ok;
+                if (ok && firstValid === null) firstValid = opt.value;
+            });
+            if (isFerie.checked) return;
+            const current = projectSelect.value;
+            if (!current || !validOn(current, day)) {
+                if (firstValid !== null) {
+                    projectSelect.value = firstValid;
+                    projectSelect.dispatchEvent(new Event('change'));
+                }
+            }
+        }
+
+        if (workDate) {
+            workDate.addEventListener('change', filterProjects);
+            // Togliendo la spunta Ferie si ripropone il contratto della data
+            isFerie.addEventListener('change', filterProjects);
+            filterProjects();
+        }
+
         // --- Spese di trasferta: proposte dalla commessa, confermate dall'utente ---
         const rates = {{ (trasferta_rates or {})|tojson }};
         const trasfertaBox = document.getElementById('trasfertaBox');
