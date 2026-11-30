@@ -7,6 +7,7 @@ from app.models.project import Project
 from app.models.customer import Customer
 from app.models.timesheet import TimesheetEntry
 from app.forms.project_forms import ProjectForm
+from app.utils.holidays import open_year
 
 projects_bp = Blueprint('projects', __name__, url_prefix='/projects')
 
@@ -165,6 +166,10 @@ def renew(id):
                     TimesheetEntry.work_date >= start,
                 ).update({'project_id': new.id}, synchronize_session=False)
 
+            # Apertura dell'esercizio del nuovo contratto: festivita' nazionali
+            # in tabella e registrate come ferie dal giorno di subentro.
+            esercizio = open_year(start.year, from_date=start)
+
             db.session.commit()
             msg = ('Contratto rinnovato: %s chiuso al %s, %s in vigore dal %s.'
                    % (old.code, old.end_date.strftime('%d/%m/%Y'),
@@ -172,6 +177,9 @@ def renew(id):
             if spostate:
                 msg += (' %d giornate gia\' registrate dal %s sono state spostate '
                         'sul nuovo contratto.' % (spostate, start.strftime('%d/%m/%Y')))
+            if esercizio['registrate']:
+                msg += (' Esercizio %d aperto: %d festivita\' registrate come ferie.'
+                        % (start.year, esercizio['registrate']))
             flash(msg, 'success')
             return redirect(url_for('projects.index'))
 

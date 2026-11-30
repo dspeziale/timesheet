@@ -8,6 +8,8 @@ from app import db
 from app.models.project import Project
 from app.models.timesheet import TimesheetEntry, Activity, CATEGORIE_ATTIVITA
 from app.forms.admin_forms import ActivityForm, FillMonthForm
+from app.models.holiday import Holiday, TIPI_FESTIVITA
+from app.utils.holidays import national_holidays, open_year
 
 admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
 
@@ -215,3 +217,93 @@ def fill_month():
 
     return render_template('admin/fill_month.html', title='Compila Mese',
                            form=form, disponibili=disponibili)
+
+
+# ------------------------------------------------------------- Festivita'
+
+@admin_bp.route('/holidays')
+@login_required
+def holidays():
+    """Festivita' dell'anno e stato dell'esercizio."""
+    year = request.args.get('year', datetime.now().year, type=int)
+    elenco = Holiday.query.filter(
+        Holiday.date >= date(year, 1, 1),
+        Holiday.date <= date(year, 12, 31)).order_by(Holiday.date).all()
+
+    # Per ogni festivita' feriale: e' gia' registrata come ferie?
+    voci = TimesheetEntry.query.filter(
+        TimesheetEntry.work_date.in_([h.date for h in elenco])).all() if elenco else []
+    stato = {}
+    for v in voci:
+        stato.setdefault(v.work_date, []).append(v)
+
+    anni = sorted({h.date.year for h in Holiday.query.all()} | {year, year + 1},
+                  reverse=True)
+    mancanti = [g for g, _ in national_holidays(year)
+                if g not in {h.date for h in elenco}]
+
+    return render_template('admin/holidays.html', title='Festività',
+                           year=year, anni=anni, elenco=elenco, stato=stato,
+                           mancanti=len(mancanti), tipi=TIPI_FESTIVITA)
+
+
+@admin_bp.route('/holidays/open-year', methods=['POST'])
+@login_required
+def holidays_open_year():
+    """Apre l'esercizio: festivita' nazionali e relative ferie."""
+    year = request.form.get('year', type=int)
+    if not year or not 2000 <= year <= 2100:
+        flash('Anno non valido.', 'danger')
+        return redirect(url_for('admin.holidays'))
+    esito = open_year(year)
+    db.session.commit()
+    flash(_esito_apertura(year, esito), 'success')
+    return redirect(url_for('admin.holidays', year=year))
+
+
+def _esito_apertura(year, esito):
+    msg = ('Esercizio %d: %d festività nazionali aggiunte, %d registrate come ferie.'
+           % (year, esito['aggiunte'], esito['registrate']))
+    if esito['saltate']:
+        msg += (' %d festività cadono in giorni già registrati e sono state lasciate '
+                'come sono.' % esito['saltate'])
+    return msg
+
+
+@admin_bp.route('/holidays/add', methods=['POST'])
+@login_required
+def holiday_add():
+    try:
+        giorno = datetime.strptime(request.form.get('date', ''), '%Y-%m-%d').date()
+    except ValueError:
+        flash('Data non valida.', 'danger')
+        return redirect(url_for('admin.holidays'))
+    nome = (request.form.get('name') or '').strip()[:128]
+    tipo = request.form.get('kind') if request.form.get('kind') in TIPI_FESTIVITA else 'Locale'
+    if not nome:
+        flash('Indica il nome della festività.', 'danger')
+    elif Holiday.query.filter_by(date=giorno).first():
+        flash('Il %s è già una festività.' % giorno.strftime('%d/%m/%Y'), 'warning')
+    else:
+        db.session.add(Holiday(date=giorno, name=nome, kind=tipo))
+        db.session.commit()
+        flash('Festività aggiunta. Usa "Registra come ferie" per escluderla dai '
+              'giorni fatturati.', 'success')
+    return redirect(url_for('admin.holidays', year=giorno.year))
+
+
+@admin_bp.route('/holidays/delete/<int:id>', methods=['POST'])
+@login_required
+def holiday_delete(id):
+    festa = Holiday.query.get_or_404(id)
+    year = festa.date.year
+    # Le ferie gia' registrate per la festivita' si tolgono solo se create da qui
+    ferie = TimesheetEntry.query.filter_by(work_date=festa.date, is_ferie=True,
+                                           notes='Festivita\': %s' % festa.name).all()
+    for f in ferie:
+        db.session.delete(f)
+    db.session.delete(festa)
+    db.session.commit()
+    flash('Festività eliminata%s.' % (' insieme alla giornata di ferie' if ferie else ''),
+          'success')
+    return redirect(url_for('admin.holidays', year=year))

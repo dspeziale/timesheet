@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="card card-primary card-outline">
+    <div class="card-header d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2">
+        <h3 class="card-title mb-0">Festività {{ year }}</h3>
+        <div class="d-flex flex-wrap gap-2">
+            <form method="GET" action="{{ url_for('admin.holidays') }}">
+                <select name="year" class="form-select form-select-sm" style="min-width: 90px;" onchange="this.form.submit()">
+                    {% for y in anni %}
+                    <option value="{{ y }}" {% if y == year %}selected{% endif %}>{{ y }}</option>
+                    {% endfor %}
+                </select>
+            </form>
+            <form method="POST" action="{{ url_for('admin.holidays_open_year') }}"
+                  onsubmit="return confirm('Aggiungere le festività nazionali del {{ year }} e registrare come ferie quelle che cadono in giorni feriali?');">
+                <input type="hidden" name="year" value="{{ year }}">
+                <button type="submit" class="btn btn-success btn-sm text-nowrap">
+                    <i class="bi bi-calendar-plus"></i> Apri esercizio {{ year }}
+                </button>
+            </form>
+        </div>
+    </div>
+    <div class="card-body">
+        <p class="text-muted">
+            <strong>Apri esercizio</strong> aggiunge le festività nazionali dell'anno e registra come
+            <strong>ferie</strong> quelle che cadono da lunedì a venerdì, così non entrano nei giorni
+            fatturati. Si può ripetere senza creare doppioni: i giorni con voci già registrate non vengono toccati.
+            Lo stesso avviene in automatico quando si rinnova un contratto.
+        </p>
+        {% if mancanti %}
+        <div class="alert alert-warning py-2">
+            <i class="bi bi-exclamation-triangle"></i>
+            Mancano {{ mancanti }} festività nazionali del {{ year }}: usa <strong>Apri esercizio {{ year }}</strong>.
+        </div>
+        {% endif %}
+
+        <div class="table-responsive">
+            <table class="table table-bordered table-striped align-middle">
+                <thead>
+                    <tr>
+                        <th>Data</th>
+                        <th>Festività</th>
+                        <th>Tipo</th>
+                        <th>Timesheet</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for h in elenco %}
+                    {% set voci = stato.get(h.date, []) %}
+                    <tr class="{{ '' if h.is_weekday else 'text-muted' }}">
+                        <td class="text-nowrap">{{ h.date|ita_day }} {{ h.date.strftime('%d/%m/%Y') }}</td>
+                        <td>{{ h.name }}</td>
+                        <td><span class="badge {{ 'text-bg-primary' if h.kind == 'Nazionale' else 'text-bg-info' }}">{{ h.kind }}</span></td>
+                        <td>
+                            {% if not h.is_weekday %}
+                            <span class="small">Cade nel fine settimana</span>
+                            {% elif voci|selectattr('is_ferie')|list %}
+                            <span class="badge text-bg-success"><i class="bi bi-check2"></i> Ferie registrata</span>
+                            {% elif voci %}
+                            <span class="badge text-bg-warning">Giornata lavorata</span>
+                            {% else %}
+                            <span class="badge text-bg-secondary">Da registrare</span>
+                            {% endif %}
+                        </td>
+                        <td class="text-nowrap">
+                            <form action="{{ url_for('admin.holiday_delete', id=h.id) }}" method="POST" class="d-inline">
+                                <button type="submit" class="btn btn-danger btn-sm" title="Elimina"
+                                        onclick="return confirm('Eliminare questa festività? Se era registrata come ferie da qui, anche la giornata di ferie viene tolta.');">
+                                    <i class="bi bi-trash"></i>
+                                </button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="5" class="text-center">Nessuna festività per il {{ year }}: usa <strong>Apri esercizio {{ year }}</strong>.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="card card-outline mt-4">
+    <div class="card-header">
+        <h3 class="card-title mb-0"><i class="bi bi-plus-circle"></i> Aggiungi festività (es. santo patrono)</h3>
+    </div>
+    <form method="POST" action="{{ url_for('admin.holiday_add') }}">
+        <div class="card-body row g-2 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label" for="hdate">Data</label>
+                <input type="date" id="hdate" name="date" class="form-control" required
+                       min="{{ year }}-01-01" max="{{ year }}-12-31">
+            </div>
+            <div class="col-md-5">
+                <label class="form-label" for="hname">Nome</label>
+                <input type="text" id="hname" name="name" class="form-control" maxlength="128" required
+                       placeholder="Santi Pietro e Paolo">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label" for="hkind">Tipo</label>
+                <select id="hkind" name="kind" class="form-select">
+                    {% for t in tipi %}<option value="{{ t }}" {% if t == 'Locale' %}selected{% endif %}>{{ t }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <button type="submit" class="btn btn-primary w-100">Aggiungi</button>
+            </div>
+        </div>
+    </form>
+</div>
+{% endblock %}
