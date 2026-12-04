@@ -47,7 +47,7 @@ class Config:
     }
     
     APP_NAME = os.environ.get('APP_NAME') or 'Timesheet'
-    APP_VERSION = os.environ.get('APP_VERSION') or '1.2.0'
+    APP_VERSION = os.environ.get('APP_VERSION') or '1.3.0'
     
     # Regime Forfettario Tax Variables
     TAX_COEFF_REDDITIVITA = float(os.environ.get('TAX_COEFF_REDDITIVITA', 0.67))
