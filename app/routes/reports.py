@@ -219,6 +219,36 @@ def _monthly_summary(year, month):
         'total_with_expenses': total_general + total_expenses,
     }
 
+def _tax_forfettario(fatturato_lordo):
+    """Simulazione del regime forfettario su un fatturato.
+
+    La base e' il fatturato lordo complessivo: compensi piu' i rimborsi delle
+    spese di trasferta, che concorrono al fatturato. Il calcolo e' lineare,
+    quindi la somma dei mesi coincide con il calcolo sul totale dell'anno.
+    Usata dal riepilogo mensile e da quello annuale, che restano allineati.
+    """
+    coeff_redditivita = current_app.config.get('TAX_COEFF_REDDITIVITA', 0.67)
+    aliquota_inps = current_app.config.get('TAX_ALIQUOTA_INPS', 0.2623)
+    aliquota_imposta = current_app.config.get('TAX_ALIQUOTA_IMPOSTA', 0.15)
+
+    reddito_imponibile_lordo = fatturato_lordo * coeff_redditivita
+    contributi_inps = reddito_imponibile_lordo * aliquota_inps
+    reddito_imponibile_fiscale = reddito_imponibile_lordo - contributi_inps
+    imposta_sostitutiva = reddito_imponibile_fiscale * aliquota_imposta
+    return {
+        'fatturato_lordo': fatturato_lordo,
+        'coeff_redditivita': coeff_redditivita,
+        'aliquota_inps': aliquota_inps,
+        'aliquota_imposta': aliquota_imposta,
+        'reddito_imponibile_lordo': reddito_imponibile_lordo,
+        'contributi_inps': contributi_inps,
+        'reddito_imponibile_fiscale': reddito_imponibile_fiscale,
+        'imposta_sostitutiva': imposta_sostitutiva,
+        'totale_da_pagare': contributi_inps + imposta_sostitutiva,
+        'netto_in_tasca': fatturato_lordo - contributi_inps - imposta_sostitutiva,
+    }
+
+
 MESI_BREVI = ('Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu',
               'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic')
 
@@ -288,10 +318,18 @@ def _annual_summary(year):
         rows.append(c)
     rows.sort(key=lambda c: -c['total'])
 
+    tax_months = [_tax_forfettario(v) for v in month_totals]
+    tax_total = {k: sum(t[k] for t in tax_months)
+                 for k in ('fatturato_lordo', 'contributi_inps',
+                           'imposta_sostitutiva', 'totale_da_pagare', 'netto_in_tasca')}
+
     return {
         'year': year,
         'rows': rows,
         'month_totals': month_totals,
+        'tax_months': tax_months,
+        'tax_total': tax_total,
+        'tax_rates': tax_months[0] if tax_months else None,
         'days': sum(c['days'] for c in rows),
         'compensi': sum(c['compensi'] for c in rows),
         'expenses': sum(c['expenses'] for c in rows),
@@ -380,10 +418,23 @@ def export_annual_excel():
                 'Totale': round(k['compensi'] + k['expenses'], 2),
             })
 
+    voci_fiscali = (('Fatturato lordo', 'fatturato_lordo'),
+                    ('Contributi INPS', 'contributi_inps'),
+                    ('Imposta sostitutiva', 'imposta_sostitutiva'),
+                    ('Netto in tasca', 'netto_in_tasca'))
+    fiscale = []
+    for etichetta, chiave in voci_fiscali:
+        riga = {'Voce': etichetta}
+        for i, nome in enumerate(MESI_BREVI):
+            riga[nome] = round(data['tax_months'][i][chiave], 2)
+        riga['Totale'] = round(data['tax_total'][chiave], 2)
+        fiscale.append(riga)
+
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         pd.DataFrame(clienti).to_excel(writer, index=False, sheet_name='Clienti')
         pd.DataFrame(contratti).to_excel(writer, index=False, sheet_name='Contratti')
+        pd.DataFrame(fiscale).to_excel(writer, index=False, sheet_name='Fiscale')
     output.seek(0)
     return send_file(output, as_attachment=True,
                      download_name='riepilogo_annuale_%d.xlsx' % year,
@@ -406,35 +457,9 @@ def monthly():
     total_net = total_with_expenses * 0.73
 
     # Simulatore Fiscale - Regime Forfettario
-    # La base imponibile e' il fatturato lordo complessivo: compensi piu' i
-    # rimborsi delle spese di trasferta, che concorrono al fatturato.
-    fatturato_lordo = total_with_expenses
+    tax = _tax_forfettario(total_with_expenses)
 
-    coeff_redditivita = current_app.config.get('TAX_COEFF_REDDITIVITA', 0.67)
-    aliquota_inps = current_app.config.get('TAX_ALIQUOTA_INPS', 0.2623)
-    aliquota_imposta = current_app.config.get('TAX_ALIQUOTA_IMPOSTA', 0.15)
-
-    reddito_imponibile_lordo = fatturato_lordo * coeff_redditivita
-    contributi_inps = reddito_imponibile_lordo * aliquota_inps
-    reddito_imponibile_fiscale = reddito_imponibile_lordo - contributi_inps
-    imposta_sostitutiva = reddito_imponibile_fiscale * aliquota_imposta
-    totale_da_pagare = contributi_inps + imposta_sostitutiva
-    netto_in_tasca = fatturato_lordo - contributi_inps - imposta_sostitutiva
-
-    tax_simulator = {
-        'fatturato_lordo': fatturato_lordo,
-        'compensi': total_general,
-        'spese_trasferta': total_expenses,
-        'coeff_redditivita': coeff_redditivita,
-        'aliquota_inps': aliquota_inps,
-        'aliquota_imposta': aliquota_imposta,
-        'reddito_imponibile_lordo': reddito_imponibile_lordo,
-        'contributi_inps': contributi_inps,
-        'reddito_imponibile_fiscale': reddito_imponibile_fiscale,
-        'imposta_sostitutiva': imposta_sostitutiva,
-        'totale_da_pagare': totale_da_pagare,
-        'netto_in_tasca': netto_in_tasca
-    }
+    tax_simulator = dict(tax, compensi=total_general, spese_trasferta=total_expenses)
 
     return render_template('reports/monthly.html',
                            title='Riepilogo Mensile',

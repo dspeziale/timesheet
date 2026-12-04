@@ -105,7 +105,7 @@
                         {% endfor %}
                         <td class="text-end">{{ '%g'|format(c.days) }}</td>
                         <td class="text-end fw-bold">€ {{ c.total|format_currency }}</td>
-                        <td class="text-end">{{ '%.1f'|format(c.share) }}%</td>
+                        <td class="text-end">{{ ('%.1f'|format(c.share)).replace('.', ',') }}%</td>
                         <td class="text-end text-muted">{% if c.prev_total %}€ {{ c.prev_total|format_currency }}{% else %}–{% endif %}</td>
                         <td class="text-end">{{ delta(c.total, c.prev_total) }}</td>
                     </tr>
@@ -134,9 +134,24 @@
                         <td class="text-end">{{ '%g'|format(data.days) }}</td>
                         <td class="text-end">€ {{ data.total|format_currency }}</td>
                         <td class="text-end">100%</td>
-                        <td class="text-end">€ {{ previous.total|format_currency }}</td>
+                        <td class="text-end">{% if previous.total %}€ {{ previous.total|format_currency }}{% else %}–{% endif %}</td>
                         <td class="text-end">{{ delta(data.total, previous.total) }}</td>
                     </tr>
+                    {% for etichetta, chiave, classe in [
+                        ('Contributi INPS', 'contributi_inps', 'text-danger'),
+                        ('Imposta sostitutiva', 'imposta_sostitutiva', 'text-danger'),
+                        ('Netto in tasca', 'netto_in_tasca', 'text-success fw-bold')] %}
+                    <tr class="{{ 'table-success' if chiave == 'netto_in_tasca' else '' }}">
+                        <td class="{{ 'fw-bold' if chiave == 'netto_in_tasca' else '' }}">{{ etichetta }}</td>
+                        {% for t in data.tax_months %}
+                        <td class="text-end {{ classe }}">{% if t.fatturato_lordo %}{{ t[chiave]|format_currency }}{% else %}<span class="text-muted">–</span>{% endif %}</td>
+                        {% endfor %}
+                        <td></td>
+                        <td class="text-end fw-bold {{ classe }}">€ {{ data.tax_total[chiave]|format_currency }}</td>
+                        <td class="text-end">{% if data.total %}{{ ('%.1f'|format(data.tax_total[chiave] / data.total * 100)).replace('.', ',') }}%{% endif %}</td>
+                        <td colspan="2"></td>
+                    </tr>
+                    {% endfor %}
                 </tfoot>
                 {% endif %}
             </table>
@@ -144,6 +159,14 @@
         <p class="text-muted small mb-0">
             Importi comprensivi delle spese di trasferta, calcolati con le stesse regole del
             riepilogo mensile: la somma dei mesi coincide con quanto fatturato mese per mese.
+            {% if data.tax_rates %}{% set r = data.tax_rates %}
+            Contributi INPS, imposta sostitutiva e netto sono calcolati come nel simulatore del
+            riepilogo mensile: coefficiente di redditività {{ (r.coeff_redditivita * 100)|round(0)|int }}%,
+            INPS {{ ((r.aliquota_inps * 100)|round(2)|string).replace('.', ',') }}% sul reddito imponibile,
+            imposta sostitutiva {{ ((r.aliquota_imposta * 100)|round(1)|string).replace('.', ',') }}% sul
+            reddito al netto dei contributi. È una stima per competenza: contributi e imposte si versano
+            con saldi e acconti l'anno successivo. La colonna Quota indica la percentuale sul fatturato.
+            {% endif %}
         </p>
     </div>
 </div>
