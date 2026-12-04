@@ -263,9 +263,11 @@ def _annual_summary(year):
     """
     customers = {}
     month_totals = [0.0] * 12
+    expense_rows = []
 
     for month in range(1, 13):
         data = _monthly_summary(year, month)
+        expense_rows.extend(data['expense_rows'])
         expenses_by_project = {}
         for r in data['expense_rows']:
             pid = r['project'].id
@@ -281,7 +283,18 @@ def _annual_summary(year):
                 'expenses': 0.0,
                 'total': 0.0,
                 'contracts': {},
+                'month_detail': [None] * 12,
             })
+            # Dettaglio del mese, per il PDF: giorni, tariffa, compensi, spese
+            c['month_detail'][month - 1] = {
+                'days': float(row['days']),
+                'weeks': row['weeks_worked'],
+                'rate': row['rate'],
+                'code': row['code'],
+                'compensi': float(row['total']),
+                'expenses': float(row['expenses']),
+                'total': float(row['total_with_expenses']),
+            }
             c['months'][month - 1] += row['total_with_expenses']
             c['days'] += float(row['days'])
             c['compensi'] += float(row['total'])
@@ -351,6 +364,7 @@ def _annual_summary(year):
         'rows': rows,
         'month_totals': month_totals,
         'tax_months': tax_months,
+        'expense_rows': sorted(expense_rows, key=lambda r: r['date']),
         'tax_total': tax_total,
         'tax_rates': tax_months[0] if tax_months else None,
         'days': sum(c['days'] for c in rows),
@@ -462,6 +476,305 @@ def export_annual_excel():
     return send_file(output, as_attachment=True,
                      download_name='riepilogo_annuale_%d.xlsx' % year,
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+class _AnnualPDF(FPDF):
+    """PDF orizzontale con intestazione ripetuta e numero di pagina."""
+
+    def __init__(self, titolo, sottotitolo):
+        super().__init__(orientation='L', unit='mm', format='A4')
+        self.titolo = titolo
+        self.sottotitolo = sottotitolo
+        self.set_auto_page_break(auto=True, margin=14)
+        self.set_margins(10, 10, 10)
+
+    def header(self):
+        self.set_font('Helvetica', 'B', 9)
+        self.set_text_color(90, 90, 90)
+        self.cell(0, 5, _latin1(self.titolo), new_x='RIGHT', new_y='TOP')
+        self.set_font('Helvetica', '', 8)
+        self.cell(0, 5, _latin1(self.sottotitolo), align='R', new_x='LMARGIN', new_y='NEXT')
+        self.set_draw_color(200, 200, 200)
+        self.line(10, self.get_y() + 1, 287, self.get_y() + 1)
+        self.ln(4)
+        self.set_text_color(0, 0, 0)
+
+    def footer(self):
+        self.set_y(-10)
+        self.set_font('Helvetica', 'I', 7)
+        self.set_text_color(120, 120, 120)
+        self.cell(0, 5, _latin1('Pagina %d di {nb}' % self.page_no()), align='C')
+        self.set_text_color(0, 0, 0)
+
+    def section(self, titolo, nota=None):
+        # Una sezione non inizia in fondo alla pagina con la sola intestazione
+        if self.get_y() > 165:
+            self.add_page()
+        self.ln(2)
+        self.set_font('Helvetica', 'B', 11)
+        self.set_text_color(13, 71, 161)
+        self.cell(0, 6, _latin1(titolo), new_x='LMARGIN', new_y='NEXT')
+        self.set_text_color(0, 0, 0)
+        if nota:
+            self.set_font('Helvetica', 'I', 7.5)
+            self.set_text_color(100, 100, 100)
+            self.multi_cell(0, 3.6, _latin1(nota), new_x='LMARGIN', new_y='NEXT')
+            self.set_text_color(0, 0, 0)
+        self.ln(1)
+        self.set_font('Helvetica', '', 7.5)
+
+
+def _pct(value):
+    return ('%.1f' % value).replace('.', ',') + '%'
+
+
+def _giorni(value):
+    value = round(float(value or 0), 1)
+    return ('%g' % value).replace('.', ',')
+
+
+def _variazione(corrente, precedente):
+    if not precedente:
+        return '-'
+    return ('%+.1f' % ((corrente - precedente) / precedente * 100)).replace('.', ',') + '%'
+
+
+@reports_bp.route('/annual/export_pdf', methods=['GET'])
+@login_required
+def export_annual_pdf():
+    """Riepilogo annuale in PDF: sintesi, fatturato per cliente e mese con la
+    simulazione fiscale, dettaglio mensile per cliente, contratti e spese."""
+    year = request.args.get('year', datetime.now().year, type=int)
+    data = _annual_summary(year)
+    previous = _annual_summary(year - 1)
+    prev_by_customer = {c['customer'].id: c for c in previous['rows']}
+    settings = Settings.get()
+    tax = _tax_forfettario(data['total'])
+
+    intestazione = settings.intestazione or current_app.config.get('APP_NAME', 'Timesheet')
+    if settings.partita_iva:
+        intestazione += ' - P.IVA ' + settings.partita_iva
+    pdf = _AnnualPDF('Riepilogo Annuale %d' % year,
+                     '%s - generato il %s' % (intestazione,
+                                              date_cls.today().strftime('%d/%m/%Y')))
+    pdf.alias_nb_pages()
+    pdf.add_page()
+
+    bold = FontFace(emphasis='BOLD')
+    head = FontFace(emphasis='BOLD', fill_color=(226, 232, 243))
+    totale = FontFace(emphasis='BOLD', fill_color=(207, 226, 255))
+    netto = FontFace(emphasis='BOLD', fill_color=(209, 231, 221))
+    tabella = dict(padding=(0.8, 1.2), line_height=4, headings_style=head)
+
+    pdf.set_font('Helvetica', 'B', 16)
+    pdf.cell(0, 9, _latin1('Riepilogo Annuale %d' % year), new_x='LMARGIN', new_y='NEXT')
+
+    if not data['rows']:
+        pdf.set_font('Helvetica', '', 10)
+        pdf.cell(0, 8, _latin1('Nessun dato presente per il %d.' % year))
+        output = io.BytesIO(bytes(pdf.output()))
+        return send_file(output, as_attachment=True, mimetype='application/pdf',
+                         download_name='riepilogo_annuale_%d.pdf' % year)
+
+    # --- 1. Sintesi ---------------------------------------------------------
+    avg = data['compensi'] / data['days'] if data['days'] else 0.0
+    prev_avg = previous['compensi'] / previous['days'] if previous['days'] else 0.0
+    mesi_fatturati = sum(1 for v in data['month_totals'] if v)
+    pdf.section('1. Sintesi dell\'anno', 'Confronto con il %d. Importi in euro.' % (year - 1))
+    with pdf.table(col_widths=(70, 40, 40, 30), text_align=('LEFT', 'RIGHT', 'RIGHT', 'RIGHT'),
+                   width=180, align='LEFT', **tabella) as t:
+        r = t.row()
+        for h in ('Indicatore', str(year), str(year - 1), 'Variazione'):
+            r.cell(h)
+        for etichetta, cur, prev, fmt in (
+                ('Fatturato lordo (compensi + spese)', data['total'], previous['total'], _eur),
+                ('Compensi', data['compensi'], previous['compensi'], _eur),
+                ('Spese di trasferta', data['expenses'], previous['expenses'], _eur),
+                ('Giornate fatturate', data['days'], previous['days'], _giorni),
+                ('Tariffa media effettiva', avg, prev_avg, _eur),
+                ('Netto in tasca stimato', tax['netto_in_tasca'],
+                 _tax_forfettario(previous['total'])['netto_in_tasca'], _eur)):
+            r = t.row()
+            r.cell(_latin1(etichetta))
+            r.cell(fmt(cur))
+            r.cell(fmt(prev) if prev else '-')
+            r.cell(_variazione(cur, prev))
+    pdf.set_font('Helvetica', '', 7.5)
+    pdf.ln(1)
+    pdf.cell(0, 4, _latin1('Clienti fatturati: %d - Mesi fatturati: %d - Media mensile sui mesi '
+                           'fatturati: %s' % (len(data['rows']), mesi_fatturati,
+                                              _eur(data['total'] / mesi_fatturati if mesi_fatturati else 0))),
+             new_x='LMARGIN', new_y='NEXT')
+
+    # --- 2. Fatturato per cliente e mese + fiscale --------------------------
+    pdf.section('2. Fatturato per cliente e mese',
+                'Importi comprensivi delle spese di trasferta, calcolati con le regole del riepilogo '
+                'mensile. Contributi INPS, imposta sostitutiva e netto sono una stima per competenza.')
+    larghezze = (40,) + (15.5,) * 12 + (14, 23, 14)
+    allineamento = ('LEFT',) + ('RIGHT',) * 15
+    pdf.set_font('Helvetica', '', 6.8)
+    with pdf.table(col_widths=larghezze, text_align=allineamento, **tabella) as t:
+        r = t.row()
+        for h in ('Cliente',) + MESI_BREVI + ('Giorni', 'Totale', 'Quota'):
+            r.cell(h)
+        for c in data['rows']:
+            r = t.row()
+            r.cell(_latin1(c['customer'].company_name))
+            for v in c['months']:
+                r.cell(_eur(v) if v else '-')
+            r.cell(_giorni(c['days']))
+            r.cell(_eur(c['total']))
+            r.cell(_pct(c['share']))
+        r = t.row(style=totale)
+        r.cell('TOTALE')
+        for v in data['month_totals']:
+            r.cell(_eur(v) if v else '-')
+        r.cell(_giorni(data['days']))
+        r.cell(_eur(data['total']))
+        r.cell('100%')
+        for etichetta, chiave in (('Contributi INPS', 'contributi_inps'),
+                                  ('Imposta sostitutiva', 'imposta_sostitutiva'),
+                                  ('Netto in tasca', 'netto_in_tasca')):
+            r = t.row(style=netto if chiave == 'netto_in_tasca' else None)
+            r.cell(etichetta)
+            for tm in data['tax_months']:
+                r.cell(_eur(tm[chiave]) if tm['fatturato_lordo'] else '-')
+            r.cell('')
+            r.cell(_eur(data['tax_total'][chiave]))
+            r.cell(_pct(data['tax_total'][chiave] / data['total'] * 100) if data['total'] else '')
+
+    # --- 3. Simulazione fiscale dell'anno -----------------------------------
+    pdf.section("3. Regime forfettario - simulazione sull'anno",
+                "Stessa formula del simulatore mensile. Nella realtà contributi e imposta si versano "
+                "con saldo e acconti l'anno successivo: verifica con il commercialista.")
+    with pdf.table(col_widths=(90, 35, 75), text_align=('LEFT', 'RIGHT', 'LEFT'),
+                   width=200, align='LEFT', **tabella) as t:
+        r = t.row()
+        for h in ('Voce', 'Importo', 'Calcolo'):
+            r.cell(h)
+        for etichetta, valore, calcolo, stile in (
+                ('Fatturato lordo', _eur(tax['fatturato_lordo']), 'Compensi + rimborsi spese', bold),
+                ('Coefficiente di redditività', _pct(tax['coeff_redditivita'] * 100), '', None),
+                ('Reddito imponibile lordo', _eur(tax['reddito_imponibile_lordo']),
+                 'Fatturato x coefficiente', None),
+                ('Contributi INPS (%s%%)' % ('%.2f' % (tax['aliquota_inps'] * 100)).replace('.', ','),
+                 _eur(tax['contributi_inps']), 'Reddito imponibile x aliquota INPS', None),
+                ('Reddito imponibile fiscale', _eur(tax['reddito_imponibile_fiscale']),
+                 'Reddito lordo - contributi', None),
+                ('Imposta sostitutiva (%s)' % _pct(tax['aliquota_imposta'] * 100),
+                 _eur(tax['imposta_sostitutiva']), 'Reddito fiscale x aliquota', None),
+                ('Totale contributi + imposta', _eur(tax['totale_da_pagare']),
+                 _pct(tax['totale_da_pagare'] / tax['fatturato_lordo'] * 100) + ' del fatturato', bold),
+                ('NETTO IN TASCA', _eur(tax['netto_in_tasca']),
+                 _pct(tax['netto_in_tasca'] / tax['fatturato_lordo'] * 100) + ' del fatturato', netto)):
+            r = t.row(style=stile)
+            r.cell(_latin1(etichetta))
+            r.cell(valore)
+            r.cell(_latin1(calcolo))
+
+    # --- 4. Dettaglio mensile per cliente -----------------------------------
+    for c in data['rows']:
+        prev = prev_by_customer.get(c['customer'].id)
+        nota = 'Quota sul fatturato %s' % _pct(c['share'])
+        if prev:
+            nota += ' - %d: %s (%s)' % (year - 1, _eur(prev['total']),
+                                        _variazione(c['total'], prev['total']))
+        if c['customer'].vat_number:
+            nota = 'P.IVA %s - %s' % (c['customer'].vat_number, nota)
+        pdf.section('4. Dettaglio mensile - %s' % c['customer'].company_name, nota)
+        with pdf.table(col_widths=(16, 52, 18, 16, 24, 30, 26, 30, 30, 30),
+                       text_align=('LEFT', 'LEFT') + ('RIGHT',) * 8, **tabella) as t:
+            r = t.row()
+            for h in ('Mese', 'Commessa', 'Settimane', 'Giorni', 'Tariffa', 'Compensi',
+                      'Spese', 'Totale', 'Contr.+imposta', 'Netto stimato'):
+                r.cell(h)
+            for i, d in enumerate(c['month_detail']):
+                if not d:
+                    continue
+                stima = _tax_forfettario(d['total'])
+                r = t.row()
+                r.cell(MESI_BREVI[i])
+                r.cell(_latin1(d['code']))
+                r.cell(str(d['weeks']))
+                r.cell(_giorni(d['days']))
+                r.cell(_eur(d['rate']) if d['rate'] is not None else 'varie')
+                r.cell(_eur(d['compensi']))
+                r.cell(_eur(d['expenses']) if d['expenses'] else '-')
+                r.cell(_eur(d['total']))
+                r.cell(_eur(stima['totale_da_pagare']))
+                r.cell(_eur(stima['netto_in_tasca']))
+            stima = _tax_forfettario(c['total'])
+            r = t.row(style=totale)
+            r.cell('TOTALE')
+            r.cell('%d mesi' % c['months_billed'])
+            r.cell('')
+            r.cell(_giorni(c['days']))
+            r.cell(_eur(c['avg_rate']))
+            r.cell(_eur(c['compensi']))
+            r.cell(_eur(c['expenses']) if c['expenses'] else '-')
+            r.cell(_eur(c['total']))
+            r.cell(_eur(stima['totale_da_pagare']))
+            r.cell(_eur(stima['netto_in_tasca']))
+
+    # --- 5. Contratti --------------------------------------------------------
+    pdf.section('5. Dettaglio per contratto',
+                'Ogni contratto conserva la propria tariffa. (*) Mese condiviso con altre commesse '
+                'dello stesso cliente: giorni e compensi ripartiti in proporzione.')
+    with pdf.table(col_widths=(40, 60, 40, 22, 22, 18, 25, 22, 28),
+                   text_align=('LEFT', 'LEFT', 'LEFT', 'LEFT') + ('RIGHT',) * 5, **tabella) as t:
+        r = t.row()
+        for h in ('Cliente', 'Commessa', 'Contratto', 'Mesi', 'Tariffa', 'Giorni',
+                  'Compensi', 'Spese', 'Totale'):
+            r.cell(h)
+        for c in data['rows']:
+            for k in c['contracts']:
+                p = k['project']
+                commessa = '%s - %s' % (p.code, p.name)
+                if p.previous_project:
+                    commessa += ' (rinnova %s)' % p.previous_project.code
+                mesi = MESI_BREVI[k['first_month'] - 1]
+                if k['last_month'] != k['first_month']:
+                    mesi += '-' + MESI_BREVI[k['last_month'] - 1]
+                r = t.row()
+                r.cell(_latin1(c['customer'].company_name))
+                r.cell(_latin1(commessa))
+                r.cell(_latin1(p.period_label))
+                r.cell(mesi)
+                r.cell(_eur(k['rate']))
+                r.cell(_giorni(k['days']) + (' *' if k.get('shared') else ''))
+                r.cell(_eur(k['compensi']))
+                r.cell(_eur(k['expenses']) if k['expenses'] else '-')
+                r.cell(_eur(k['compensi'] + k['expenses']))
+
+    # --- 6. Spese di trasferta -----------------------------------------------
+    if data['expense_rows']:
+        pdf.section('6. Spese di trasferta',
+                    '%d giorni di trasferta, una voce per giornata.' % len(data['expense_rows']))
+        with pdf.table(col_widths=(32, 60, 50, 32, 32, 32, 32),
+                       text_align=('LEFT', 'LEFT', 'LEFT') + ('RIGHT',) * 4, **tabella) as t:
+            r = t.row()
+            for h in ('Data', 'Cliente', 'Commessa', 'Trasporto', 'Pranzo/Cena', 'Extra', 'Totale'):
+                r.cell(h)
+            for e in data['expense_rows']:
+                r = t.row()
+                r.cell(e['date'].strftime('%d/%m/%Y'))
+                r.cell(_latin1(e['customer'].company_name))
+                r.cell(_latin1(e['project'].code))
+                r.cell(_eur(e['transport']))
+                r.cell(_eur(e['meal']))
+                r.cell(_eur(e['extra']))
+                r.cell(_eur(e['total']))
+            r = t.row(style=totale)
+            r.cell('TOTALE')
+            r.cell('')
+            r.cell('')
+            for chiave in ('transport', 'meal', 'extra', 'total'):
+                r.cell(_eur(sum(e[chiave] for e in data['expense_rows'])))
+
+    output = io.BytesIO(bytes(pdf.output()))
+    output.seek(0)
+    return send_file(output, as_attachment=True, mimetype='application/pdf',
+                     download_name='riepilogo_annuale_%d.pdf' % year)
 
 
 @reports_bp.route('/monthly', methods=['GET'])
