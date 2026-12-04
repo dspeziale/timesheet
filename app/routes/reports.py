@@ -289,22 +289,45 @@ def _annual_summary(year):
             c['total'] += float(row['total_with_expenses'])
             month_totals[month - 1] += row['total_with_expenses']
 
+        # Dettaglio per contratto. Il totale del cliente conta il periodo del
+        # mese una volta sola; le singole commesse invece calcolano ognuna il
+        # proprio periodo, che puo' sovrapporsi a quello delle altre. Per far
+        # tornare la somma del dettaglio con il totale del cliente, giorni e
+        # compensi del cliente si ripartiscono in proporzione tra le commesse.
+        summary_by_customer = {row['customer'].id: row for row in data['summary']}
+        items_by_customer = {}
         for it in data['projects']:
-            project = it['project']
-            c = customers[it['customer'].id]
-            k = c['contracts'].setdefault(project.id, {
-                'project': project,
-                'rate': float(project.daily_rate or 0),
-                'days': 0.0,
-                'compensi': 0.0,
-                'expenses': 0.0,
-                'first_month': month,
-                'last_month': month,
-            })
-            k['days'] += float(it['days'])
-            k['compensi'] += float(it['total'])
-            k['expenses'] += expenses_by_project.get(project.id, 0.0)
-            k['last_month'] = month
+            items_by_customer.setdefault(it['customer'].id, []).append(it)
+
+        for cid, items in items_by_customer.items():
+            row = summary_by_customer[cid]
+            raw_days = sum(float(it['days']) for it in items)
+            raw_total = sum(float(it['total']) for it in items)
+            for it in items:
+                project = it['project']
+                if len(items) == 1:
+                    days, compensi = float(row['days']), float(row['total'])
+                else:
+                    days = (float(row['days']) * float(it['days']) / raw_days
+                            if raw_days else 0.0)
+                    compensi = (float(row['total']) * float(it['total']) / raw_total
+                                if raw_total else 0.0)
+                k = customers[cid]['contracts'].setdefault(project.id, {
+                    'project': project,
+                    'rate': float(project.daily_rate or 0),
+                    'days': 0.0,
+                    'compensi': 0.0,
+                    'expenses': 0.0,
+                    'first_month': month,
+                    'last_month': month,
+                    'shared': False,
+                })
+                k['days'] += days
+                k['compensi'] += compensi
+                k['expenses'] += expenses_by_project.get(project.id, 0.0)
+                k['last_month'] = month
+                if len(items) > 1:
+                    k['shared'] = True
 
     rows = []
     grand_total = sum(c['total'] for c in customers.values())
@@ -412,7 +435,7 @@ def export_annual_excel():
                 'Mesi': '%s - %s' % (MESI_BREVI[k['first_month'] - 1],
                                      MESI_BREVI[k['last_month'] - 1]),
                 'Tariffa': k['rate'],
-                'Giornate': k['days'],
+                'Giornate': round(k['days'], 1),
                 'Compensi': round(k['compensi'], 2),
                 'Spese Trasferta': round(k['expenses'], 2),
                 'Totale': round(k['compensi'] + k['expenses'], 2),

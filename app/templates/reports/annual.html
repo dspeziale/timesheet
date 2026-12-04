@@ -208,7 +208,7 @@
                         <td>{{ k.project.period_label }}</td>
                         <td>{{ mesi[k.first_month - 1] }}{% if k.last_month != k.first_month %} – {{ mesi[k.last_month - 1] }}{% endif %}</td>
                         <td class="text-end">€ {{ k.rate|format_currency }}</td>
-                        <td class="text-end">{{ '%g'|format(k.days) }}</td>
+                        <td class="text-end">{{ '%g'|format(k.days|round(1)) }}{% if k.shared %}<sup title="Mese condiviso con un'altra commessa dello stesso cliente: giorni e compensi ripartiti in proporzione">*</sup>{% endif %}</td>
                         <td class="text-end">€ {{ k.compensi|format_currency }}</td>
                         <td class="text-end">€ {{ k.expenses|format_currency }}</td>
                         <td class="text-end fw-bold">€ {{ (k.compensi + k.expenses)|format_currency }}</td>
@@ -219,6 +219,8 @@
             </table>
         </div>
         <p class="text-muted small mb-0">
+            <sup>*</sup> Nei mesi in cui lo stesso cliente ha più commesse, giorni e compensi del cliente sono
+            ripartiti tra le commesse in proporzione, così la somma del dettaglio coincide con il totale del cliente.
             Ogni contratto conserva la propria tariffa: dopo un rinnovo le giornate precedenti restano
             valorizzate con il contratto in vigore quando sono state lavorate.
         </p>

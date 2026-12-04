@@ -104,10 +104,22 @@ def register_holidays_as_ferie(year, from_date=None):
     return registrate, saltate
 
 
-def open_year(year, from_date=None):
+def open_year(year, from_date=None, today=None):
     """Apre l'esercizio: festivita' nazionali in tabella e registrate come ferie.
-    Non fa commit: lo decide il chiamante."""
+
+    Le ferie si registrano solo da oggi in poi (o dalla data indicata, se
+    successiva): i mesi passati sono gia' stati fatturati e aggiungere ferie
+    li ricalcolerebbe, facendo divergere i riepiloghi da quanto fatturato.
+    Non fa commit: lo decide il chiamante.
+    """
+    today = today or date.today()
+    dal = max(d for d in (date(year, 1, 1), from_date, today) if d is not None)
+
     aggiunte = ensure_national_holidays(year)
     db.session.flush()
-    registrate, saltate = register_holidays_as_ferie(year, from_date)
-    return {'aggiunte': aggiunte, 'registrate': registrate, 'saltate': saltate}
+    if dal > date(year, 12, 31):
+        registrate, saltate = 0, 0
+    else:
+        registrate, saltate = register_holidays_as_ferie(year, dal)
+    return {'aggiunte': aggiunte, 'registrate': registrate, 'saltate': saltate,
+            'dal': dal}

@@ -262,8 +262,16 @@ def holidays_open_year():
 
 
 def _esito_apertura(year, esito):
-    msg = ('Esercizio %d: %d festività nazionali aggiunte, %d registrate come ferie.'
-           % (year, esito['aggiunte'], esito['registrate']))
+    msg = 'Esercizio %d: %d festività nazionali aggiunte' % (year, esito['aggiunte'])
+    if esito['dal'] > date(year, 12, 31):
+        msg += (". L'anno è già concluso: nessuna ferie registrata, per non "
+                "modificare i mesi già fatturati.")
+        return msg
+    msg += ', %d registrate come ferie' % esito['registrate']
+    if esito['dal'] > date(year, 1, 1):
+        msg += (' dal %s (i giorni passati non vengono toccati per non modificare '
+                'i mesi già fatturati)' % esito['dal'].strftime('%d/%m/%Y'))
+    msg += '.'
     if esito['saltate']:
         msg += (' %d festività cadono in giorni già registrati e sono state lasciate '
                 'come sono.' % esito['saltate'])
