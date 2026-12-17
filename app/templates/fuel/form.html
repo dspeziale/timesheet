@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+
+{% macro campo(f, prefisso=None, suffisso=None, aiuto=None) %}
+<div class="mb-3">
+    {{ f.label(class="form-label") }}
+    {% if prefisso or suffisso %}
+    <div class="input-group">
+        {% if prefisso %}<span class="input-group-text">{{ prefisso }}</span>{% endif %}
+        {{ f(class="form-control" + (" is-invalid" if f.errors else ""), **kwargs) }}
+        {% if suffisso %}<span class="input-group-text">{{ suffisso }}</span>{% endif %}
+    </div>
+    {% else %}
+    {{ f(class="form-control" + (" is-invalid" if f.errors else ""), **kwargs) }}
+    {% endif %}
+    {% for error in f.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
+    {% if aiuto %}<div class="form-text">{{ aiuto }}</div>{% endif %}
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="card card-primary card-outline">
+    <div class="card-header">
+        <h3 class="card-title"><i class="bi bi-fuel-pump"></i> {{ title }}</h3>
+    </div>
+    <form method="POST" action="">
+        {{ form.hidden_tag() }}
+        <div class="card-body">
+            {% if ultimo %}
+            <div class="alert alert-light border small py-2">
+                Ultimo rifornimento: <strong>{{ ultimo.date.strftime('%d/%m/%Y') }}</strong>
+                a <strong>{{ '{:,}'.format(ultimo.odometer_km).replace(',', '.') }} km</strong>,
+                € {{ ultimo.amount|format_currency }}.
+            </div>
+            {% endif %}
+            <div class="row">
+                <div class="col-md-4">
+                    {{ campo(form.date, type="date") }}
+                </div>
+                <div class="col-md-4">
+                    {{ campo(form.odometer_km, suffisso="km", inputmode="numeric",
+                             aiuto="La lettura del contachilometri, non i km fatti.") }}
+                </div>
+                <div class="col-md-4">
+                    {{ campo(form.amount, prefisso="€", inputmode="decimal") }}
+                </div>
+            </div>
+            <div class="row">
+                <div class="col-md-4">
+                    {{ campo(form.price_per_liter, prefisso="€/l", inputmode="decimal",
+                             aiuto="Facoltativo: serve per calcolare litri e consumo.") }}
+                </div>
+                <div class="col-md-4">
+                    <div class="mb-3">
+                        <label class="form-label">Litri</label>
+                        <div class="form-control bg-body-secondary" id="litri">–</div>
+                        <div class="form-text">Calcolati da importo e prezzo al litro.</div>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="mb-3">
+                        <label class="form-label d-block">&nbsp;</label>
+                        <div class="form-check form-switch mt-2">
+                            {{ form.full_tank(class="form-check-input") }}
+                            {{ form.full_tank.label(class="form-check-label") }}
+                        </div>
+                        <div class="form-text">Il consumo si calcola da un pieno al successivo.</div>
+                    </div>
+                </div>
+            </div>
+            {{ campo(form.notes, rows=2) }}
+        </div>
+        <div class="card-footer">
+            {{ form.submit(class="btn btn-primary") }}
+            <a href="{{ url_for('fuel.index') }}" class="btn btn-secondary">Annulla</a>
+        </div>
+    </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        const importo = document.getElementById('amount');
+        const prezzo = document.getElementById('price_per_liter');
+        const litri = document.getElementById('litri');
+        function num(el) { return parseFloat((el.value || '').replace(',', '.')); }
+        function aggiorna() {
+            const a = num(importo), p = num(prezzo);
+            litri.textContent = (a > 0 && p > 0)
+                ? (a / p).toFixed(2).replace('.', ',') + ' l'
+                : '–';
+        }
+        [importo, prezzo].forEach(function(el) { el.addEventListener('input', aggiorna); });
+        aggiorna();
+    });
+</script>
+{% endblock %}

@@ -54,6 +54,9 @@ def create_app(config_class=Config):
     from app.routes.admin import admin_bp
     app.register_blueprint(admin_bp)
 
+    from app.routes.fuel import fuel_bp
+    app.register_blueprint(fuel_bp)
+
     @app.template_filter('ita_day')
     def ita_day(date):
         giorni = ["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"]

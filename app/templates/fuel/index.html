@@ -1,0 +1,268 @@
+{% extends "base.html" %}
+
+{% macro km(v) -%}{{ '{:,}'.format(v|int).replace(',', '.') }}{%- endmacro %}
+{% macro dec(v, n=2) -%}{{ ('%.' ~ n ~ 'f')|format(v)|replace('.', ',') }}{%- endmacro %}
+
+{% macro delta(cur, prev, meglio_basso=False) -%}
+    {%- if cur and prev -%}
+        {%- set pct = (cur - prev) / prev * 100 -%}
+        {%- set buono = (pct <= 0) if meglio_basso else (pct >= 0) -%}
+        <span class="{{ 'text-success' if buono else 'text-danger' }} text-nowrap">
+            <i class="bi {{ 'bi-arrow-up-right' if pct >= 0 else 'bi-arrow-down-right' }}"></i>
+            {{ ('%+.1f'|format(pct))|replace('.', ',') }}%
+        </span>
+        <span class="text-muted">vs {{ year - 1 }}</span>
+    {%- else -%}
+        <span class="text-muted">&nbsp;</span>
+    {%- endif -%}
+{%- endmacro %}
+
+{% macro tile(titolo, valore, nota) %}
+<div class="col-6 col-lg-4 col-xl-2">
+    <div class="border rounded p-3 h-100">
+        <div class="text-muted small">{{ titolo }}</div>
+        <div class="fs-5 fw-bold text-nowrap">{{ valore }}</div>
+        <div class="small">{{ nota }}</div>
+    </div>
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="card card-primary card-outline">
+    <div class="card-header d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2">
+        <h3 class="card-title mb-0"><i class="bi bi-fuel-pump"></i> Rifornimenti {{ year }}</h3>
+        <div class="d-flex flex-wrap gap-2">
+            <form method="GET" action="{{ url_for('fuel.index') }}">
+                <select name="year" class="form-select form-select-sm" style="min-width: 90px;" onchange="this.form.submit()">
+                    {% for y in anni %}<option value="{{ y }}" {% if y == year %}selected{% endif %}>{{ y }}</option>{% endfor %}
+                </select>
+            </form>
+            <a href="{{ url_for('fuel.add') }}" class="btn btn-primary btn-sm text-nowrap">
+                <i class="bi bi-plus-circle"></i> Nuovo rifornimento
+            </a>
+        </div>
+    </div>
+    <div class="card-body">
+        {% if stats.count %}
+        <div class="row g-3">
+            {{ tile('Spesa carburante', '€ ' ~ (stats.spesa|format_currency), delta(stats.spesa, prev_stats.spesa, True)) }}
+            {{ tile('Km percorsi', km(stats.km) ~ ' km', delta(stats.km, prev_stats.km)) }}
+            {{ tile('Costo al km', ('€ ' ~ dec(stats.cost_per_km, 3)) if stats.cost_per_km else '–', delta(stats.cost_per_km, prev_stats.cost_per_km, True)) }}
+            {{ tile('Consumo medio', (dec(stats.km_per_liter, 1) ~ ' km/l') if stats.km_per_liter else '–',
+                    (dec(100 / stats.km_per_liter, 1) ~ ' l/100 km') if stats.km_per_liter else 'serve il prezzo al litro') }}
+            {{ tile('Prezzo medio', ('€ ' ~ dec(stats.avg_price, 3) ~ '/l') if stats.avg_price else '–', delta(stats.avg_price, prev_stats.avg_price, True)) }}
+            {{ tile('Rifornimenti', stats.count, 'media € ' ~ (stats.avg_amount|format_currency)) }}
+        </div>
+        {% if ultimo %}
+        <p class="text-muted small mt-3 mb-0">
+            Contachilometri all'ultimo rifornimento: <strong>{{ km(ultimo.odometer_km) }} km</strong>
+            ({{ ultimo.date.strftime('%d/%m/%Y') }}).
+            Da sempre: {{ stats_all.count }} rifornimenti, € {{ stats_all.spesa|format_currency }},
+            {{ km(stats_all.km) }} km.
+        </p>
+        {% endif %}
+        {% else %}
+        <p class="mb-0">
+            Nessun rifornimento nel {{ year }}.
+            <a href="{{ url_for('fuel.add') }}">Registra il primo</a>: data, km del contachilometri e importo.
+            Con il prezzo al litro si calcolano anche litri e consumo.
+        </p>
+        {% endif %}
+    </div>
+</div>
+
+{% if stats.count %}
+<div class="row">
+    <div class="col-xl-6">
+        <div class="card card-outline mt-4">
+            <div class="card-header"><h3 class="card-title mb-0"><i class="bi bi-bar-chart"></i> Spesa mensile {{ year }}</h3></div>
+            <div class="card-body">
+                <div style="position: relative; height: 260px;">
+                    <canvas id="spesaChart" role="img" aria-label="Spesa carburante per mese, {{ year }}"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-xl-6">
+        <div class="card card-outline mt-4">
+            <div class="card-header"><h3 class="card-title mb-0"><i class="bi bi-graph-up"></i> Prezzo al litro</h3></div>
+            <div class="card-body">
+                <div style="position: relative; height: 260px;">
+                    <canvas id="prezzoChart" role="img" aria-label="Prezzo al litro a ogni rifornimento, {{ year }}"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card card-outline mt-4">
+    <div class="card-header"><h3 class="card-title mb-0"><i class="bi bi-table"></i> Riepilogo per mese</h3></div>
+    <div class="card-body">
+        <div class="table-responsive">
+            <table class="table table-bordered table-striped table-sm text-nowrap align-middle">
+                <thead>
+                    <tr>
+                        <th>Mese</th>
+                        <th class="text-end">Rifornimenti</th>
+                        <th class="text-end">Spesa</th>
+                        <th class="text-end">Km percorsi</th>
+                        <th class="text-end">€/km</th>
+                        <th class="text-end">Litri</th>
+                        <th class="text-end">Prezzo medio €/l</th>
+                        <th class="text-end">Consumo km/l</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for m in mesi %}
+                    <tr class="{{ '' if m.count else 'text-muted' }}">
+                        <td>{{ m.label }}</td>
+                        <td class="text-end">{{ m.count or '–' }}</td>
+                        <td class="text-end">{% if m.count %}€ {{ m.spesa|format_currency }}{% else %}–{% endif %}</td>
+                        <td class="text-end">{{ km(m.km) if m.km else '–' }}</td>
+                        <td class="text-end">{{ dec(m.cost_per_km, 3) if m.cost_per_km else '–' }}</td>
+                        <td class="text-end">{{ dec(m.liters) if m.liters else '–' }}</td>
+                        <td class="text-end">{{ dec(m.avg_price, 3) if m.avg_price else '–' }}</td>
+                        <td class="text-end">{{ dec(m.km_per_liter, 1) if m.km_per_liter else '–' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot>
+                    <tr class="table-primary fw-bold">
+                        <td>TOTALE</td>
+                        <td class="text-end">{{ stats.count }}</td>
+                        <td class="text-end">€ {{ stats.spesa|format_currency }}</td>
+                        <td class="text-end">{{ km(stats.km) }}</td>
+                        <td class="text-end">{{ dec(stats.cost_per_km, 3) if stats.cost_per_km else '–' }}</td>
+                        <td class="text-end">{{ dec(stats.liters) if stats.liters else '–' }}</td>
+                        <td class="text-end">{{ dec(stats.avg_price, 3) if stats.avg_price else '–' }}</td>
+                        <td class="text-end">{{ dec(stats.km_per_liter, 1) if stats.km_per_liter else '–' }}</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+        <p class="text-muted small mb-0">
+            Km percorsi: differenza di contachilometri con il rifornimento precedente. Costo al km: importo
+            del rifornimento diviso i km fatti prima di farlo. Consumo: km tra due pieni divisi per i litri
+            messi, quindi solo quando il prezzo al litro è indicato.
+        </p>
+    </div>
+</div>
+{% endif %}
+
+<div class="card card-outline mt-4">
+    <div class="card-header"><h3 class="card-title mb-0"><i class="bi bi-list-ul"></i> Elenco {{ year }}</h3></div>
+    <div class="card-body">
+        <div class="table-responsive">
+            <table class="table table-bordered table-striped table-sm text-nowrap align-middle">
+                <thead>
+                    <tr>
+                        <th>Data</th>
+                        <th class="text-end">Contachilometri</th>
+                        <th class="text-end">Km fatti</th>
+                        <th class="text-end">Importo</th>
+                        <th class="text-end">€/l</th>
+                        <th class="text-end">Litri</th>
+                        <th class="text-center">Pieno</th>
+                        <th class="text-end">€/km</th>
+                        <th class="text-end">km/l</th>
+                        <th>Note</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for i in righe %}
+                    {% set r = i.refill %}
+                    <tr>
+                        <td>{{ r.date|ita_day }} {{ r.date.strftime('%d/%m/%Y') }}</td>
+                        <td class="text-end">{{ km(r.odometer_km) }}</td>
+                        <td class="text-end">{{ km(i.km_since) if i.km_since else '–' }}</td>
+                        <td class="text-end fw-semibold">€ {{ r.amount|format_currency }}</td>
+                        <td class="text-end">{{ dec(r.price_per_liter|float, 3) if r.price_per_liter else '–' }}</td>
+                        <td class="text-end">{{ dec(i.liters) if i.liters else '–' }}</td>
+                        <td class="text-center">{% if r.full_tank %}<i class="bi bi-check-lg" title="Pieno"></i>{% endif %}</td>
+                        <td class="text-end">{{ dec(i.cost_per_km, 3) if i.cost_per_km else '–' }}</td>
+                        <td class="text-end">{{ dec(i.km_per_liter, 1) if i.km_per_liter else '–' }}</td>
+                        <td class="text-truncate" style="max-width: 220px;">{{ r.notes or '' }}</td>
+                        <td class="text-nowrap">
+                            <a href="{{ url_for('fuel.edit', id=r.id) }}" class="btn btn-warning btn-sm" title="Modifica"><i class="bi bi-pencil"></i></a>
+                            <form action="{{ url_for('fuel.delete', id=r.id) }}" method="POST" class="d-inline">
+                                <button type="submit" class="btn btn-danger btn-sm" title="Elimina"
+                                        onclick="return confirm('Eliminare questo rifornimento?');"><i class="bi bi-trash"></i></button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="11" class="text-center">Nessun rifornimento nel {{ year }}.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% if stats.count %}
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        if (typeof Chart === 'undefined') return;
+        const mesi = {{ mesi|map(attribute='label')|list|tojson }};
+        const spesa = {{ mesi|map(attribute='spesa')|list|tojson }};
+        {% set con_prezzo = righe|reverse|selectattr('refill.price_per_liter')|list %}
+        const prezzoLabel = {{ con_prezzo|map(attribute='refill.date')|map('string')|list|tojson }}
+            .map(function(d) { return d.slice(8, 10) + '/' + d.slice(5, 7); });
+        const prezzo = {{ con_prezzo|map(attribute='refill.price_per_liter')|map('float')|list|tojson }};
+
+        const eur = new Intl.NumberFormat('it-IT', {style: 'currency', currency: 'EUR'});
+        let charts = [];
+
+        function draw() {
+            charts.forEach(function(c) { c.destroy(); });
+            const dark = document.documentElement.getAttribute('data-bs-theme') === 'dark';
+            const css = getComputedStyle(document.body);
+            const text = css.getPropertyValue('--bs-secondary-color').trim() || '#6c757d';
+            const surface = css.getPropertyValue('--bs-body-bg').trim() || (dark ? '#212529' : '#ffffff');
+            const grid = dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)';
+            const blue = dark ? '#338ced' : '#257de0';
+            const scaleX = {grid: {display: false}, ticks: {color: text}};
+
+            charts.push(new Chart(document.getElementById('spesaChart'), {
+                type: 'bar',
+                data: {labels: mesi, datasets: [{label: 'Spesa', data: spesa, backgroundColor: blue,
+                                                  borderRadius: 4, maxBarThickness: 32}]},
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    plugins: {legend: {display: false},
+                              tooltip: {callbacks: {label: function(c) { return ' ' + eur.format(c.raw); }}}},
+                    scales: {x: scaleX, y: {beginAtZero: true, grid: {color: grid}, border: {display: false},
+                             ticks: {color: text, callback: function(v) { return eur.format(v).replace(',00', ''); }}}}
+                }
+            }));
+
+            const pc = document.getElementById('prezzoChart');
+            if (!pc) return;
+            if (!prezzo.length) {
+                pc.parentElement.innerHTML = '<p class="text-muted small mb-0">Indica il prezzo al litro nei rifornimenti per vederne l\'andamento.</p>';
+                return;
+            }
+            charts.push(new Chart(pc, {
+                type: 'line',
+                data: {labels: prezzoLabel, datasets: [{label: '€/l', data: prezzo, borderColor: blue,
+                        backgroundColor: blue, borderWidth: 2, pointRadius: 4, pointHoverRadius: 6,
+                        pointBorderColor: surface, pointBorderWidth: 2, tension: 0}]},
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    interaction: {mode: 'index', intersect: false},
+                    plugins: {legend: {display: false},
+                              tooltip: {callbacks: {label: function(c) { return ' € ' + c.raw.toFixed(3).replace('.', ',') + '/l'; }}}},
+                    scales: {x: scaleX, y: {grid: {color: grid}, border: {display: false},
+                             ticks: {color: text, callback: function(v) { return '€ ' + v.toFixed(2).replace('.', ','); }}}}
+                }
+            }));
+        }
+        draw();
+        new MutationObserver(draw).observe(document.documentElement, {attributes: true, attributeFilter: ['data-bs-theme']});
+    });
+</script>
+{% endif %}
+{% endblock %}
