@@ -1,8 +1,9 @@
 """PDF del riepilogo annuale in stile report editoriale.
 
-A4 orizzontale: copertina blu con il titolo e i numeri chiave, poi pagine
-con un grande titolo in grassetto, un testo di accompagnamento,
-riquadri azzurrini per i dati e intestazione discreta in alto a destra.
+A4 orizzontale, nei colori del logo DS Consulting: copertina con il logo in
+evidenza su fondo bianco e i numeri chiave su fondo blu, pagine con il logo
+nell'intestazione, titoli in grassetto e riquadri azzurrini per i dati,
+pagina finale con il logo.
 Carattere Open Sans (licenza OFL, in app/static/fonts), che stampa anche "€".
 """
 import os
@@ -13,7 +14,10 @@ from fpdf.fonts import FontFace
 
 from app.utils.versamenti import versamenti_presunti
 
-FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'static', 'fonts')
+STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'static')
+FONT_DIR = os.path.join(STATIC_DIR, 'fonts')
+LOGO = os.path.join(STATIC_DIR, 'img', 'logo_dsc.png')
+LOGO_RAPPORTO = 1252 / 210  # larghezza / altezza dell'immagine
 
 MESI = ('Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu', 'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic')
 MESI_LUNGHI = ('Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio',
@@ -23,11 +27,13 @@ MESI_LUNGHI = ('Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Lu
 INK = (33, 37, 41)
 MUTED = (108, 117, 125)
 RULE = (206, 212, 218)
-TEAL = (0, 118, 129)
+BRAND = (3, 72, 141)  # blu del logo
+TEAL = BRAND  # colore d'accento: titoletti, barre, evidenze
 GREEN = (62, 140, 50)
-PANEL = (229, 241, 242)
+PANEL = (230, 238, 248)
 DARK = (12, 16, 20)
-BLUE = (16, 50, 110)  # fondo della copertina
+BLUE = BRAND  # fondo della copertina
+SKY = (175, 205, 240)
 WHITE = (255, 255, 255)
 AMBER_BG = (255, 243, 205)
 GREEN_BG = (220, 237, 214)
@@ -67,6 +73,7 @@ class ReportPDF(FPDF):
         self.titolo = titolo
         self.sottotitolo = sottotitolo
         self.cover = False
+        self.retro = False
         self.set_margins(M, 22, M)
         self.set_auto_page_break(auto=True, margin=16)
         self.add_font('OS', '', os.path.join(FONT_DIR, 'OpenSans-Regular.ttf'))
@@ -79,6 +86,11 @@ class ReportPDF(FPDF):
     def header(self):
         if self.cover or self.page_no() == 1:
             return
+        if os.path.exists(LOGO):
+            self.image(LOGO, x=M, y=7, h=8)
+        self.set_draw_color(*BRAND)
+        self.set_line_width(0.5)
+        self.line(M, 17.5, W - M, 17.5)
         self.set_xy(M, 8)
         self.set_font('OS', 'B', 7)
         self.set_text_color(*INK)
@@ -90,7 +102,7 @@ class ReportPDF(FPDF):
         self.set_y(22)
 
     def footer(self):
-        if self.page_no() == 1:
+        if self.page_no() == 1 or self.cover or self.retro:
             return
         self.set_xy(M, H - 10)
         self.set_font('OS', 'B', 7)
@@ -206,6 +218,7 @@ def build_annual_pdf(year, data, previous, fiscale, settings, tax_fn, oggi=None)
     _fiscale(pdf, year, data, tax, fiscale, tax_fn, versamenti_presunti(year, ft, prev_tax))
     _clienti(pdf, year, data, previous, tax_fn)
     _contratti_spese(pdf, year, data)
+    _retro(pdf, nome, settings.partita_iva)
     return bytes(pdf.output())
 
 
@@ -213,27 +226,48 @@ def _cover(pdf, year, data, tax, ft, nome, oggi):
     pdf.cover = True
     pdf.add_page()
     pdf.set_auto_page_break(False)
+
+    # Meta' sinistra bianca con il logo in grande, meta' destra blu con i numeri
+    split = 142
     pdf.set_fill_color(*BLUE)
-    pdf.rect(0, 0, W, H, style='F')
+    pdf.rect(split, 0, W - split, H, style='F')
+    pdf.set_fill_color(*BRAND)
+    pdf.rect(0, 0, split, 4, style='F')
 
-    # Intestazione di chi emette il report, in alto a sinistra
-    pdf.set_xy(M + 3, 16)
-    pdf.set_font('OS', 'B', 17)
-    pdf.set_text_color(*WHITE)
-    pdf.cell(0, 8, nome, new_x='LMARGIN', new_y='NEXT')
+    lw = split - 2 * (M + 3)
+    if os.path.exists(LOGO):
+        pdf.image(LOGO, x=M + 3, y=34, w=lw)
+    y = 34 + lw / LOGO_RAPPORTO + 14
+    pdf.set_draw_color(*BRAND)
+    pdf.set_line_width(1.2)
+    pdf.line(M + 3, y, M + 3 + 30, y)
+
+    pdf.set_text_color(*BRAND)
+    pdf.set_xy(M + 3, y + 30)
+    pdf.set_font('OS', 'B', 26)
+    pdf.cell(lw, 12, 'Riepilogo annuale %d' % year, new_x='LMARGIN', new_y='NEXT')
     pdf.set_x(M + 3)
-    pdf.set_font('OSL', '', 9)
-    pdf.set_text_color(190, 200, 205)
-    pdf.cell(0, 5, 'Consulenza informatica · Regime forfettario')
+    pdf.set_font('OSL', '', 15)
+    pdf.set_text_color(*INK)
+    pdf.multi_cell(lw, 7.5, 'Fatturato, regime forfettario\ne quanto tenere da parte',
+                   new_x='LMARGIN', new_y='NEXT')
+    pdf.set_xy(M + 3, 180)
+    pdf.set_font('OS', 'B', 8)
+    pdf.set_text_color(*INK)
+    pdf.cell(lw, 4, nome, new_x='LMARGIN', new_y='NEXT')
+    pdf.set_x(M + 3)
+    pdf.set_font('OS', '', 7.5)
+    pdf.set_text_color(*MUTED)
+    pdf.cell(lw, 4, '%s %d' % (MESI_LUNGHI[oggi.month - 1], oggi.year))
 
-    # Anello decorativo con i numeri chiave al centro
-    cx, cy, r = 205, 100, 66
-    with pdf.local_context(fill_opacity=0.18):
-        pdf.set_fill_color(*TEAL)
+    # Anello con i numeri chiave, nel blu del logo
+    cx, cy, r = split + (W - split) / 2, H / 2, 58
+    with pdf.local_context(fill_opacity=0.10):
+        pdf.set_fill_color(*WHITE)
         pdf.circle(x=cx, y=cy, radius=r, style='F')
-    for i, (raggio, spessore, colore, opacita) in enumerate((
-            (r + 7, 0.4, TEAL, 0.35), (r + 3, 1.2, GREEN, 0.55), (r, 2.4, TEAL, 0.9),
-            (r - 3, 0.6, (120, 200, 210), 0.6), (r - 9, 0.3, GREEN, 0.4))):
+    for raggio, spessore, colore, opacita in (
+            (r + 7, 0.4, WHITE, 0.30), (r + 3, 1.0, SKY, 0.55), (r, 2.2, WHITE, 0.9),
+            (r - 3, 0.5, SKY, 0.6), (r - 9, 0.3, WHITE, 0.3)):
         with pdf.local_context(stroke_opacity=opacita):
             pdf.set_draw_color(*colore)
             pdf.set_line_width(spessore)
@@ -247,28 +281,38 @@ def _cover(pdf, year, data, tax, ft, nome, oggi):
 
     riga(cy - 28, 'Fatturato %d' % year, 'OSL', 10, 5, WHITE)
     riga(cy - 22, eur0(data['total']), 'OS', 28, 14, WHITE, 'B')
-    riga(cy - 2, 'Da tenere da parte · anno fiscale %d' % year, 'OSL', 9, 5, (190, 225, 200))
-    riga(cy + 4, eur0(ft['totale_da_pagare']), 'OSS', 16, 8, (190, 225, 200))
+    riga(cy - 2, 'Da tenere da parte · anno fiscale %d' % year, 'OSL', 9, 5, SKY)
+    riga(cy + 4, eur0(ft['totale_da_pagare']), 'OSS', 16, 8, WHITE)
     riga(cy + 18, '%s / %d giornate · netto stimato %s'
          % (num(data['days']), data['theoretical_days'], eur0(tax['netto_in_tasca'])),
-         'OSL', 9, 5, (190, 200, 205))
-
-    # Titolo in basso a sinistra
-    pdf.set_text_color(*WHITE)
-    pdf.set_xy(M + 3, 138)
-    pdf.set_font('OS', 'B', 22)
-    pdf.cell(0, 10, 'Riepilogo annuale %d' % year, new_x='LMARGIN', new_y='NEXT')
-    pdf.set_x(M + 3)
-    pdf.set_font('OSL', '', 15)
-    pdf.multi_cell(120, 7.5, 'Fatturato, regime forfettario\ne quanto tenere da parte',
-                   new_x='LMARGIN', new_y='NEXT')
-    pdf.set_xy(M + 3, 182)
-    pdf.set_font('OS', '', 7.5)
-    pdf.set_text_color(190, 200, 205)
-    pdf.cell(0, 4, '%s %d' % (MESI_LUNGHI[oggi.month - 1], oggi.year))
+         'OSL', 8.5, 5, SKY)
 
     pdf.set_text_color(*INK)
     pdf.set_auto_page_break(True, margin=16)
+    pdf.cover = False
+
+
+def _retro(pdf, nome, piva):
+    """Pagina finale con il logo al centro e i dati di chi emette il report."""
+    pdf.cover = True
+    pdf.retro = True  # niente numero di pagina: il piede si disegna alla chiusura
+    pdf.add_page()
+    pdf.set_auto_page_break(False)
+    lw = 170
+    if os.path.exists(LOGO):
+        pdf.image(LOGO, x=(W - lw) / 2, y=H / 2 - lw / LOGO_RAPPORTO / 2 - 10, w=lw)
+    pdf.set_fill_color(*BLUE)
+    pdf.rect(0, H - 34, W, 34, style='F')
+    pdf.set_xy(0, H - 24)
+    pdf.set_font('OS', 'B', 10)
+    pdf.set_text_color(*WHITE)
+    pdf.cell(W, 6, nome, align='C')
+    if piva:
+        pdf.set_xy(0, H - 18)
+        pdf.set_font('OS', '', 8)
+        pdf.set_text_color(*SKY)
+        pdf.cell(W, 5, 'P.IVA ' + piva, align='C')
+    pdf.set_text_color(*INK)
     pdf.cover = False
 
 
