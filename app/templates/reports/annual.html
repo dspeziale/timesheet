@@ -68,6 +68,88 @@
     </div>
 </div>
 
+{% set ft = fiscale.total %}
+<div class="card card-warning card-outline mt-4">
+    <div class="card-header">
+        <h3 class="card-title mb-0"><i class="bi bi-piggy-bank"></i> Anno fiscale {{ year }} – quanto tenere da parte</h3>
+    </div>
+    <div class="card-body">
+        <div class="row g-3 mb-3">
+            <div class="col-md-4">
+                <div class="border border-warning rounded p-3 h-100 bg-warning-subtle">
+                    <div class="small">Da tenere da parte per il {{ year }}</div>
+                    <div class="fs-3 fw-bold">€ {{ ft.totale_da_pagare|format_currency }}</div>
+                    <div class="small">Contributi INPS € {{ ft.contributi_inps|format_currency }} + imposta € {{ ft.imposta_sostitutiva|format_currency }}</div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="border rounded p-3 h-100">
+                    <div class="small text-muted">Fatturato dichiarato nel {{ year }}</div>
+                    <div class="fs-4 fw-bold">€ {{ ft.fatturato_lordo|format_currency }}</div>
+                    <div class="small text-muted">{{ fiscale.rows|length }} mesi di lavoro</div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="border rounded p-3 h-100">
+                    <div class="small text-muted">Netto in tasca</div>
+                    <div class="fs-4 fw-bold text-success">€ {{ ft.netto_in_tasca|format_currency }}</div>
+                    <div class="small text-muted">{% if ft.fatturato_lordo %}{{ ('%.1f'|format(ft.totale_da_pagare / ft.fatturato_lordo * 100)).replace('.', ',') }}% del fatturato va accantonato{% endif %}</div>
+                </div>
+            </div>
+        </div>
+        {% if fiscale.rows %}
+        <div class="table-responsive">
+            <table class="table table-bordered table-sm text-nowrap align-middle mb-2">
+                <thead>
+                    <tr>
+                        <th>Mese di lavoro</th>
+                        <th class="text-end">Fatturato</th>
+                        <th class="text-end">Contributi INPS</th>
+                        <th class="text-end">Imposta sostitutiva</th>
+                        <th class="text-end">Da tenere da parte</th>
+                        <th class="text-end">Netto</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in fiscale.rows %}
+                    <tr>
+                        <td>{{ r.label }}{% if r.altro_anno %} <span class="badge text-bg-warning">lavorato nel {{ r.year }}</span>{% endif %}</td>
+                        <td class="text-end">€ {{ r.fatturato_lordo|format_currency }}</td>
+                        <td class="text-end text-danger">€ {{ r.contributi_inps|format_currency }}</td>
+                        <td class="text-end text-danger">€ {{ r.imposta_sostitutiva|format_currency }}</td>
+                        <td class="text-end fw-bold">€ {{ r.totale_da_pagare|format_currency }}</td>
+                        <td class="text-end text-success">€ {{ r.netto_in_tasca|format_currency }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot>
+                    <tr class="table-warning fw-bold">
+                        <td>TOTALE ANNO FISCALE {{ year }}</td>
+                        <td class="text-end">€ {{ ft.fatturato_lordo|format_currency }}</td>
+                        <td class="text-end">€ {{ ft.contributi_inps|format_currency }}</td>
+                        <td class="text-end">€ {{ ft.imposta_sostitutiva|format_currency }}</td>
+                        <td class="text-end">€ {{ ft.totale_da_pagare|format_currency }}</td>
+                        <td class="text-end">€ {{ ft.netto_in_tasca|format_currency }}</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+        {% endif %}
+        {% if fiscale.moved_out %}
+        <p class="small mb-1">
+            <i class="bi bi-arrow-right-circle"></i> Dichiarati in un altro anno:
+            {% for u in fiscale.moved_out %}{{ u.label }} → {{ u.fiscal_year }} (€ {{ u.fatturato_lordo|format_currency }}){% if not loop.last %}, {% endif %}{% endfor %}.
+        </p>
+        {% endif %}
+        <p class="text-muted small mb-0">
+            Nel forfettario conta l'incasso: un mese lavorato a dicembre e pagato a gennaio si dichiara
+            l'anno dopo. Scegli l'anno fiscale di ogni mese nella riga "Dichiarato nell'anno fiscale" della
+            tabella qui sotto o dal riepilogo mensile. Stima per competenza fiscale: i versamenti avvengono
+            con saldo e acconti, verifica le scadenze con il commercialista.
+        </p>
+    </div>
+</div>
+
 {% if data.rows %}
 <div class="card card-outline mt-4">
     <div class="card-header">
@@ -91,7 +173,9 @@
                 <thead>
                     <tr>
                         <th>Cliente</th>
-                        {% for m in mesi %}<th class="text-end">{{ m }}</th>{% endfor %}
+                        {% for m in mesi %}
+                        <th class="text-end">{{ m }}{% if fiscal_map[loop.index] != year %}<div class="small fw-normal text-warning-emphasis" title="Dichiarato nell'anno fiscale {{ fiscal_map[loop.index] }}">→ {{ fiscal_map[loop.index] }}</div>{% endif %}</th>
+                        {% endfor %}
                         <th class="text-end">Giornate</th>
                         <th class="text-end">Totale {{ year }}</th>
                         <th class="text-end">Quota</th>
@@ -143,9 +227,10 @@
                     {% for etichetta, chiave, classe in [
                         ('Contributi INPS', 'contributi_inps', 'text-danger'),
                         ('Imposta sostitutiva', 'imposta_sostitutiva', 'text-danger'),
+                        ('Da tenere da parte', 'totale_da_pagare', 'fw-bold'),
                         ('Netto in tasca', 'netto_in_tasca', 'text-success fw-bold')] %}
-                    <tr class="{{ 'table-success' if chiave == 'netto_in_tasca' else '' }}">
-                        <td class="{{ 'fw-bold' if chiave == 'netto_in_tasca' else '' }}">{{ etichetta }}</td>
+                    <tr class="{{ 'table-success' if chiave == 'netto_in_tasca' else ('table-warning' if chiave == 'totale_da_pagare' else '') }}">
+                        <td class="{{ 'fw-bold' if chiave in ('netto_in_tasca', 'totale_da_pagare') else '' }}">{{ etichetta }}{% if chiave == 'totale_da_pagare' %} <span class="fw-normal small text-muted">(contributi + imposta)</span>{% endif %}</td>
                         {% for t in data.tax_months %}
                         <td class="text-end {{ classe }}">{% if t.fatturato_lordo %}{{ t[chiave]|format_currency }}{% else %}<span class="text-muted">–</span>{% endif %}</td>
                         {% endfor %}
@@ -155,9 +240,32 @@
                         <td colspan="2"></td>
                     </tr>
                     {% endfor %}
+                    <tr>
+                        <td class="small">Dichiarato nell'anno fiscale</td>
+                        {% for m in mesi %}
+                        {% set mi = loop.index %}
+                        <td class="text-end p-1">
+                            <select name="fy_{{ mi }}" form="fiscalForm" class="form-select form-select-sm px-1"
+                                    style="min-width: 70px;" aria-label="Anno fiscale di {{ m }} {{ year }}">
+                                {% for fy in (year - 1, year, year + 1) %}
+                                <option value="{{ fy }}" {% if fiscal_map[mi] == fy %}selected{% endif %}>{{ fy }}</option>
+                                {% endfor %}
+                            </select>
+                        </td>
+                        {% endfor %}
+                        <td colspan="5" class="p-1">
+                            <button type="submit" form="fiscalForm" class="btn btn-outline-primary btn-sm">
+                                <i class="bi bi-check2"></i> Salva anni fiscali
+                            </button>
+                        </td>
+                    </tr>
                 </tfoot>
                 {% endif %}
             </table>
+            <form id="fiscalForm" method="POST" action="{{ url_for('reports.set_fiscal_year') }}">
+                <input type="hidden" name="year" value="{{ year }}">
+                <input type="hidden" name="next" value="{{ url_for('reports.annual', year=year) }}">
+            </form>
         </div>
         <p class="text-muted small mb-0">
             Importi comprensivi delle spese di trasferta, calcolati con le stesse regole del

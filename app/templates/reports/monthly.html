@@ -143,6 +143,33 @@
 {% endif %}
 
 {% if summary %}
+<div class="card card-warning card-outline mt-4">
+    <div class="card-body d-flex flex-column flex-md-row align-items-md-center gap-3">
+        <div class="flex-grow-1">
+            <div class="fw-bold"><i class="bi bi-calendar2-check"></i> Anno fiscale di dichiarazione</div>
+            <div class="small text-muted">
+                Nel forfettario si dichiara nell'anno dell'incasso: se il lavoro di {{ '%02d'|format(month) }}/{{ year }}
+                viene pagato l'anno dopo, scegli {{ year + 1 }}.
+            </div>
+        </div>
+        <form method="POST" action="{{ url_for('reports.set_fiscal_year') }}" class="d-flex gap-2 align-items-center">
+            <input type="hidden" name="year" value="{{ year }}">
+            <input type="hidden" name="next" value="{{ url_for('reports.monthly', year=year, month=month) }}">
+            <select name="fy_{{ month }}" class="form-select form-select-sm" style="min-width: 90px;" aria-label="Anno fiscale">
+                {% for fy in (year - 1, year, year + 1) %}
+                <option value="{{ fy }}" {% if fy == fiscal_year %}selected{% endif %}>{{ fy }}</option>
+                {% endfor %}
+            </select>
+            <button type="submit" class="btn btn-primary btn-sm text-nowrap">Salva</button>
+        </form>
+        <div class="text-md-end">
+            <div class="small text-muted">Da tenere da parte</div>
+            <div class="fs-5 fw-bold">€ {{ tax_simulator.totale_da_pagare|format_currency }}</div>
+            <a href="{{ url_for('reports.annual', year=fiscal_year) }}" class="small">Totale anno fiscale {{ fiscal_year }}</a>
+        </div>
+    </div>
+</div>
+
 <div class="card card-primary card-outline mt-4 border-primary">
     <div class="card-header text-white bg-primary text-center">
         <h3 class="card-title mb-0 w-100 fs-4 fw-bold">REGIME FORFETTARIO – SIMULATORE FISCALE</h3>
@@ -231,7 +258,7 @@
                         <td></td>
                     </tr>
                     <tr class="fw-bold fs-5" style="background-color: #001f3f; color: white;">
-                        <td>TOTALE DA PAGARE (VERSARE)</td>
+                        <td>DA TENERE DA PARTE (contributi + imposta) – anno fiscale {{ fiscal_year }}</td>
                         <td class="text-end">€ {{ tax_simulator.totale_da_pagare|format_currency }}</td>
                         <td></td>
                     </tr>

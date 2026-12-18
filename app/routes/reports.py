@@ -6,6 +6,7 @@ from app.models.timesheet import TimesheetEntry
 from app.models.project import Project
 from app.models.customer import Customer
 from app.models.settings import Settings
+from app.models.fiscal import FiscalPeriod
 from datetime import datetime, timedelta, date as date_cls
 import calendar
 import pandas as pd
@@ -374,6 +375,91 @@ def _annual_summary(year):
     }
 
 
+def _fiscal_map(year):
+    """Anno fiscale di ogni mese dell'anno di lavoro: {mese: anno fiscale}."""
+    mappa = {m: year for m in range(1, 13)}
+    for r in FiscalPeriod.query.filter_by(year=year).all():
+        mappa[r.month] = r.fiscal_year
+    return mappa
+
+
+def _fiscal_summary(fiscal_year, known_totals=None):
+    """Fatturato e simulazione fiscale di un anno fiscale.
+
+    Comprende i mesi di lavoro dichiarati in quell'anno, anche se lavorati in
+    un altro (tipicamente dicembre dell'anno prima, incassato a gennaio), e
+    lascia fuori quelli del suo anno dichiarati altrove. known_totals
+    {(anno, mese): fatturato} evita di ricalcolare mesi gia' noti.
+    """
+    known_totals = known_totals or {}
+    mesi = {(fiscal_year, m) for m in range(1, 13)}
+    spostati = []
+    for r in FiscalPeriod.query.filter(db.or_(FiscalPeriod.year == fiscal_year,
+                                              FiscalPeriod.fiscal_year == fiscal_year)).all():
+        if r.year == fiscal_year and r.fiscal_year != fiscal_year:
+            mesi.discard((r.year, r.month))
+            spostati.append((r.year, r.month, r.fiscal_year))
+        elif r.fiscal_year == fiscal_year:
+            mesi.add((r.year, r.month))
+
+    def fatturato(y, m):
+        if (y, m) not in known_totals:
+            known_totals[(y, m)] = _monthly_summary(y, m)['total_with_expenses']
+        return known_totals[(y, m)]
+
+    righe = []
+    for y, m in sorted(mesi):
+        tot = fatturato(y, m)
+        if not tot:
+            continue
+        riga = _tax_forfettario(tot)
+        riga.update({'year': y, 'month': m, 'altro_anno': y != fiscal_year,
+                     'label': '%s %d' % (MESI_BREVI[m - 1], y)})
+        righe.append(riga)
+
+    usciti = []
+    for y, m, fy in sorted(spostati):
+        tot = fatturato(y, m)
+        if tot:
+            usciti.append({'label': '%s %d' % (MESI_BREVI[m - 1], y), 'fiscal_year': fy,
+                           'fatturato_lordo': tot})
+
+    return {
+        'fiscal_year': fiscal_year,
+        'rows': righe,
+        'moved_out': usciti,
+        'total': _tax_forfettario(sum(r['fatturato_lordo'] for r in righe)),
+    }
+
+
+@reports_bp.route('/fiscal-year', methods=['POST'])
+@login_required
+def set_fiscal_year():
+    """Salva l'anno fiscale di dichiarazione di uno o piu' mesi di lavoro."""
+    year = request.form.get('year', type=int)
+    if not year:
+        flash('Anno non valido.', 'danger')
+        return redirect(url_for('reports.annual'))
+    cambiati = 0
+    for m in range(1, 13):
+        fy = request.form.get('fy_%d' % m, type=int)
+        if fy is None:
+            continue
+        if fy not in (year - 1, year, year + 1):
+            continue
+        if FiscalPeriod.fiscal_year_of(year, m) != fy:
+            FiscalPeriod.set(year, m, fy)
+            cambiati += 1
+    db.session.commit()
+    if cambiati:
+        flash('Anno fiscale aggiornato per %d mes%s.' % (cambiati, 'e' if cambiati == 1 else 'i'),
+              'success')
+    destinazione = request.form.get('next') or url_for('reports.annual', year=year)
+    if not destinazione.startswith('/'):
+        destinazione = url_for('reports.annual', year=year)
+    return redirect(destinazione)
+
+
 def _years_with_data():
     """Anni con almeno una giornata registrata, dal piu' recente."""
     anni = db.session.query(
@@ -403,7 +489,15 @@ def annual():
 
     years = sorted(set(_years_with_data()) | {year}, reverse=True)
 
+    known = {}
+    for y, d in ((year, data), (year - 1, previous)):
+        for i, v in enumerate(d['month_totals']):
+            known[(y, i + 1)] = v
+    fiscale = _fiscal_summary(year, known)
+
     return render_template('reports/annual.html',
+                           fiscal_map=_fiscal_map(year),
+                           fiscale=fiscale,
                            title='Riepilogo Annuale',
                            year=year,
                            years=years,
@@ -458,6 +552,7 @@ def export_annual_excel():
     voci_fiscali = (('Fatturato lordo', 'fatturato_lordo'),
                     ('Contributi INPS', 'contributi_inps'),
                     ('Imposta sostitutiva', 'imposta_sostitutiva'),
+                    ('Da tenere da parte', 'totale_da_pagare'),
                     ('Netto in tasca', 'netto_in_tasca'))
     fiscale = []
     for etichetta, chiave in voci_fiscali:
@@ -506,9 +601,10 @@ class _AnnualPDF(FPDF):
         self.cell(0, 5, _latin1('Pagina %d di {nb}' % self.page_no()), align='C')
         self.set_text_color(0, 0, 0)
 
-    def section(self, titolo, nota=None):
-        # Una sezione non inizia in fondo alla pagina con la sola intestazione
-        if self.get_y() > 165:
+    def section(self, titolo, nota=None, spazio=25):
+        # Una sezione non inizia in fondo alla pagina con la sola intestazione;
+        # spazio sono i mm che servono per tenere insieme una tabella breve.
+        if self.get_y() + spazio > self.h - 14:
             self.add_page()
         self.ln(2)
         self.set_font('Helvetica', 'B', 11)
@@ -550,6 +646,11 @@ def export_annual_pdf():
     prev_by_customer = {c['customer'].id: c for c in previous['rows']}
     settings = Settings.get()
     tax = _tax_forfettario(data['total'])
+    known = {}
+    for y, d in ((year, data), (year - 1, previous)):
+        for i, v in enumerate(d['month_totals']):
+            known[(y, i + 1)] = v
+    fiscale = _fiscal_summary(year, known)
 
     intestazione = settings.intestazione or current_app.config.get('APP_NAME', 'Timesheet')
     if settings.partita_iva:
@@ -564,6 +665,7 @@ def export_annual_pdf():
     head = FontFace(emphasis='BOLD', fill_color=(226, 232, 243))
     totale = FontFace(emphasis='BOLD', fill_color=(207, 226, 255))
     netto = FontFace(emphasis='BOLD', fill_color=(209, 231, 221))
+    accanto = FontFace(emphasis='BOLD', fill_color=(255, 243, 205))
     tabella = dict(padding=(0.8, 1.2), line_height=4, headings_style=head)
 
     pdf.set_font('Helvetica', 'B', 16)
@@ -634,8 +736,10 @@ def export_annual_pdf():
         r.cell('100%')
         for etichetta, chiave in (('Contributi INPS', 'contributi_inps'),
                                   ('Imposta sostitutiva', 'imposta_sostitutiva'),
+                                  ('Da tenere da parte', 'totale_da_pagare'),
                                   ('Netto in tasca', 'netto_in_tasca')):
-            r = t.row(style=netto if chiave == 'netto_in_tasca' else None)
+            stile = netto if chiave == 'netto_in_tasca' else (accanto if chiave == 'totale_da_pagare' else None)
+            r = t.row(style=stile)
             r.cell(etichetta)
             for tm in data['tax_months']:
                 r.cell(_eur(tm[chiave]) if tm['fatturato_lordo'] else '-')
@@ -644,7 +748,7 @@ def export_annual_pdf():
             r.cell(_pct(data['tax_total'][chiave] / data['total'] * 100) if data['total'] else '')
 
     # --- 3. Simulazione fiscale dell'anno -----------------------------------
-    pdf.section("3. Regime forfettario - simulazione sull'anno",
+    pdf.section("3. Regime forfettario - simulazione sull'anno", spazio=60, nota=
                 "Stessa formula del simulatore mensile. Nella realtà contributi e imposta si versano "
                 "con saldo e acconti l'anno successivo: verifica con il commercialista.")
     with pdf.table(col_widths=(90, 35, 75), text_align=('LEFT', 'RIGHT', 'LEFT'),
@@ -663,14 +767,41 @@ def export_annual_pdf():
                  'Reddito lordo - contributi', None),
                 ('Imposta sostitutiva (%s)' % _pct(tax['aliquota_imposta'] * 100),
                  _eur(tax['imposta_sostitutiva']), 'Reddito fiscale x aliquota', None),
-                ('Totale contributi + imposta', _eur(tax['totale_da_pagare']),
-                 _pct(tax['totale_da_pagare'] / tax['fatturato_lordo'] * 100) + ' del fatturato', bold),
+                ('Da tenere da parte (contributi + imposta)', _eur(tax['totale_da_pagare']),
+                 _pct(tax['totale_da_pagare'] / tax['fatturato_lordo'] * 100) + ' del fatturato', accanto),
                 ('NETTO IN TASCA', _eur(tax['netto_in_tasca']),
                  _pct(tax['netto_in_tasca'] / tax['fatturato_lordo'] * 100) + ' del fatturato', netto)):
             r = t.row(style=stile)
             r.cell(_latin1(etichetta))
             r.cell(valore)
             r.cell(_latin1(calcolo))
+
+    # --- Anno fiscale: mesi dichiarati nell'anno e quanto tenere da parte ---
+    ft = fiscale['total']
+    nota = ('Mesi di lavoro dichiarati nel %d, anche se lavorati prima (principio di cassa). '
+            'Da tenere da parte: %s.' % (year, _eur(ft['totale_da_pagare'])))
+    if fiscale['moved_out']:
+        nota += ' Dichiarati in un altro anno: ' + ', '.join(
+            '%s -> %d' % (u['label'], u['fiscal_year']) for u in fiscale['moved_out']) + '.'
+    pdf.section('Anno fiscale %d - quanto tenere da parte' % year, nota,
+                spazio=20 + 5 * (len(fiscale['rows']) + 2))
+    with pdf.table(col_widths=(50, 38, 38, 38, 42, 38), text_align=('LEFT',) + ('RIGHT',) * 5,
+                   width=244, align='LEFT', **tabella) as t:
+        r = t.row()
+        for h in ('Mese di lavoro', 'Fatturato', 'Contributi INPS', 'Imposta',
+                  'Da tenere da parte', 'Netto'):
+            r.cell(h)
+        for f in fiscale['rows']:
+            r = t.row()
+            r.cell(_latin1(f['label'] + (' (lavorato nel %d)' % f['year'] if f['altro_anno'] else '')))
+            for chiave in ('fatturato_lordo', 'contributi_inps', 'imposta_sostitutiva',
+                           'totale_da_pagare', 'netto_in_tasca'):
+                r.cell(_eur(f[chiave]))
+        r = t.row(style=accanto)
+        r.cell('TOTALE %d' % year)
+        for chiave in ('fatturato_lordo', 'contributi_inps', 'imposta_sostitutiva',
+                       'totale_da_pagare', 'netto_in_tasca'):
+            r.cell(_eur(ft[chiave]))
 
     # --- 4. Dettaglio mensile per cliente -----------------------------------
     for c in data['rows']:
@@ -686,7 +817,7 @@ def export_annual_pdf():
                        text_align=('LEFT', 'LEFT') + ('RIGHT',) * 8, **tabella) as t:
             r = t.row()
             for h in ('Mese', 'Commessa', 'Settimane', 'Giorni', 'Tariffa', 'Compensi',
-                      'Spese', 'Totale', 'Contr.+imposta', 'Netto stimato'):
+                      'Spese', 'Totale', 'Da tenere da parte', 'Netto stimato'):
                 r.cell(h)
             for i, d in enumerate(c['month_detail']):
                 if not d:
@@ -808,6 +939,7 @@ def monthly():
                            total_expenses=total_expenses,
                            total_with_expenses=total_with_expenses,
                            tax_simulator=tax_simulator,
+                           fiscal_year=FiscalPeriod.fiscal_year_of(year, month),
                            settings=Settings.get(),
                            today=date_cls.today().strftime('%Y-%m-%d'))
 
