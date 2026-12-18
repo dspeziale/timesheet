@@ -6,10 +6,12 @@ riquadri azzurrini per i dati e intestazione discreta in alto a destra.
 Carattere Open Sans (licenza OFL, in app/static/fonts), che stampa anche "€".
 """
 import os
-from datetime import date, timedelta
+from datetime import date
 
 from fpdf import FPDF
 from fpdf.fonts import FontFace
+
+from app.utils.versamenti import versamenti_presunti
 
 FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'static', 'fonts')
 
@@ -179,47 +181,6 @@ class ReportPDF(FPDF):
                     r.cell(v)
 
 
-# Soglie dell'acconto dell'imposta sostitutiva: sotto la prima non si versa,
-# sotto la seconda si versa tutto a novembre, altrimenti 40% + 60%.
-ACCONTO_MINIMO = 51.65
-ACCONTO_UNICA_RATA = 257.52
-
-
-def giorno_utile(d):
-    """Una scadenza che cade di sabato o domenica slitta al lunedi'."""
-    while d.weekday() >= 5:
-        d += timedelta(days=1)
-    return d
-
-
-def acconti(tax):
-    """Acconti dell'anno successivo calcolati sull'anno fiscale (metodo storico).
-
-    INPS gestione separata: 80% dei contributi, in due rate del 40%.
-    Imposta sostitutiva: 100%, 40% a giugno e 60% a novembre.
-    Restituisce (prima rata, seconda rata).
-    """
-    inps = tax['contributi_inps'] * 0.40
-    imposta = tax['imposta_sostitutiva']
-    if imposta <= ACCONTO_MINIMO:
-        return inps, inps
-    if imposta < ACCONTO_UNICA_RATA:
-        return inps, inps + imposta
-    return inps + imposta * 0.40, inps + imposta * 0.60
-
-
-def scadenze(year, ft, gia_versati=0.0):
-    """Versamenti presunti per l'anno fiscale: [(data, voce, importo)]."""
-    saldo = max(ft['totale_da_pagare'] - gia_versati, 0.0)
-    prima, seconda = acconti(ft)
-    giugno = giorno_utile(date(year + 1, 6, 30))
-    return [
-        (giugno, 'Saldo %d' % year, saldo),
-        (giugno, '1° acconto %d' % (year + 1), prima),
-        (giorno_utile(date(year + 1, 11, 30)), '2° acconto %d' % (year + 1), seconda),
-    ]
-
-
 # ---------------------------------------------------------------------------
 def build_annual_pdf(year, data, previous, fiscale, settings, tax_fn, oggi=None):
     """Restituisce i byte del PDF. tax_fn e' _tax_forfettario dei report."""
@@ -242,9 +203,7 @@ def build_annual_pdf(year, data, previous, fiscale, settings, tax_fn, oggi=None)
 
     _sintesi(pdf, year, data, previous, tax, prev_tax, ft)
     _mese_per_mese(pdf, year, data)
-    # Acconti versati durante l'anno, stimati sul fatturato dell'anno prima
-    gia_versati = sum(acconti(prev_tax)) if previous['total'] else 0.0
-    _fiscale(pdf, year, data, tax, fiscale, tax_fn, gia_versati)
+    _fiscale(pdf, year, data, tax, fiscale, tax_fn, versamenti_presunti(year, ft, prev_tax))
     _clienti(pdf, year, data, previous, tax_fn)
     _contratti_spese(pdf, year, data)
     return bytes(pdf.output())
@@ -476,7 +435,7 @@ def _mese_per_mese(pdf, year, data):
              'riepilogo mensile. Contributi e imposta sono una stima per competenza.')
 
 
-def _fiscale(pdf, year, data, tax, fiscale, tax_fn, gia_versati=0.0):
+def _fiscale(pdf, year, data, tax, fiscale, tax_fn, presunti):
     pdf.add_page()
     pdf.page_title('Regime forfettario e quanto tenere da parte')
     ft = fiscale['total']
@@ -501,7 +460,8 @@ def _fiscale(pdf, year, data, tax, fiscale, tax_fn, gia_versati=0.0):
 
     # Evidenza: quanto tenere da parte
     y = pdf.get_y() + 2
-    versamenti = scadenze(year, ft, gia_versati)
+    versamenti = presunti['scadenze']
+    gia_versati = presunti['gia_versati']
     alto = 30 + 8 + 5 * len(versamenti) + 13
     pdf.panel(M, y, col, alto, AMBER_BG)
     pdf.set_xy(M + 5, y + 4)

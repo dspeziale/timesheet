@@ -80,6 +80,26 @@
                     <div class="small">Da tenere da parte per il {{ year }}</div>
                     <div class="fs-3 fw-bold">€ {{ ft.totale_da_pagare|format_currency }}</div>
                     <div class="small">Contributi INPS € {{ ft.contributi_inps|format_currency }} + imposta € {{ ft.imposta_sostitutiva|format_currency }}</div>
+                    {% if ft.totale_da_pagare %}
+                    <div class="small fw-bold mt-3 mb-1">Versamenti presunti</div>
+                    <table class="table table-sm table-borderless small mb-1 bg-transparent">
+                        <tbody>
+                            {% for giorno, voce, importo in presunti.scadenze %}
+                            <tr class="{% if loop.first %}fw-bold{% endif %}">
+                                <td class="ps-0 bg-transparent">{{ giorno.strftime('%d/%m/%Y') }}</td>
+                                <td class="bg-transparent">{{ voce }}</td>
+                                <td class="text-end pe-0 bg-transparent">€ {{ importo|format_currency }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    <div class="small text-muted" style="font-size: .75rem;">
+                        A giugno escono € {{ presunti.totale_giugno|format_currency }} (saldo + 1° acconto); si può pagare entro il 30 luglio con lo 0,40% in più.
+                        Gli acconti anticipano le tasse del {{ year + 1 }} e si scalano da quanto accantonerai in quell'anno.
+                        {% if presunti.gia_versati %}Il saldo è al netto di € {{ presunti.gia_versati|format_currency }} di acconti stimati già versati nel {{ year }}.{% endif %}
+                        Stima con il metodo storico: verifica con il commercialista.
+                    </div>
+                    {% endif %}
                 </div>
             </div>
             <div class="col-md-4">

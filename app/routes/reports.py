@@ -7,6 +7,7 @@ from app.models.project import Project
 from app.models.customer import Customer
 from app.models.settings import Settings
 from app.models.fiscal import FiscalPeriod
+from app.utils.versamenti import versamenti_presunti
 from datetime import datetime, timedelta, date as date_cls
 import calendar
 import pandas as pd
@@ -538,8 +539,10 @@ def annual():
         for i, v in enumerate(d['month_totals']):
             known[(y, i + 1)] = v
     fiscale = _fiscal_summary(year, known)
+    presunti = versamenti_presunti(year, fiscale['total'], _tax_forfettario(previous['total']))
 
     return render_template('reports/annual.html',
+                           presunti=presunti,
                            fiscal_map=_fiscal_map(year),
                            fiscale=fiscale,
                            title='Riepilogo Annuale',
