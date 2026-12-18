@@ -1,12 +1,12 @@
 """PDF del riepilogo annuale in stile report editoriale.
 
-A4 orizzontale: copertina scura con il titolo e i numeri chiave, poi pagine
-con un grande titolo in carattere sottile, un testo di accompagnamento,
+A4 orizzontale: copertina blu con il titolo e i numeri chiave, poi pagine
+con un grande titolo in grassetto, un testo di accompagnamento,
 riquadri azzurrini per i dati e intestazione discreta in alto a destra.
 Carattere Open Sans (licenza OFL, in app/static/fonts), che stampa anche "€".
 """
 import os
-from datetime import date
+from datetime import date, timedelta
 
 from fpdf import FPDF
 from fpdf.fonts import FontFace
@@ -25,6 +25,7 @@ TEAL = (0, 118, 129)
 GREEN = (62, 140, 50)
 PANEL = (229, 241, 242)
 DARK = (12, 16, 20)
+BLUE = (16, 50, 110)  # fondo della copertina
 WHITE = (255, 255, 255)
 AMBER_BG = (255, 243, 205)
 GREEN_BG = (220, 237, 214)
@@ -96,7 +97,7 @@ class ReportPDF(FPDF):
 
     # --- elementi tipografici ----------------------------------------------
     def page_title(self, testo):
-        self.set_font('OSL', '', 24)
+        self.set_font('OS', 'B', 24)
         self.set_text_color(*INK)
         self.set_x(M)
         self.multi_cell(W - 2 * M, 11, testo, new_x='LMARGIN', new_y='NEXT')
@@ -104,7 +105,7 @@ class ReportPDF(FPDF):
 
     def kicker(self, testo, x=None, w=None):
         """Sottotitolo colorato, come le intestazioni di paragrafo del riferimento."""
-        self.set_font('OS', '', 10)
+        self.set_font('OS', 'B', 10)
         self.set_text_color(*TEAL)
         self.set_x(x if x is not None else M)
         self.multi_cell(w or (W - 2 * M), 5, testo, new_x='LMARGIN', new_y='NEXT')
@@ -178,6 +179,47 @@ class ReportPDF(FPDF):
                     r.cell(v)
 
 
+# Soglie dell'acconto dell'imposta sostitutiva: sotto la prima non si versa,
+# sotto la seconda si versa tutto a novembre, altrimenti 40% + 60%.
+ACCONTO_MINIMO = 51.65
+ACCONTO_UNICA_RATA = 257.52
+
+
+def giorno_utile(d):
+    """Una scadenza che cade di sabato o domenica slitta al lunedi'."""
+    while d.weekday() >= 5:
+        d += timedelta(days=1)
+    return d
+
+
+def acconti(tax):
+    """Acconti dell'anno successivo calcolati sull'anno fiscale (metodo storico).
+
+    INPS gestione separata: 80% dei contributi, in due rate del 40%.
+    Imposta sostitutiva: 100%, 40% a giugno e 60% a novembre.
+    Restituisce (prima rata, seconda rata).
+    """
+    inps = tax['contributi_inps'] * 0.40
+    imposta = tax['imposta_sostitutiva']
+    if imposta <= ACCONTO_MINIMO:
+        return inps, inps
+    if imposta < ACCONTO_UNICA_RATA:
+        return inps, inps + imposta
+    return inps + imposta * 0.40, inps + imposta * 0.60
+
+
+def scadenze(year, ft, gia_versati=0.0):
+    """Versamenti presunti per l'anno fiscale: [(data, voce, importo)]."""
+    saldo = max(ft['totale_da_pagare'] - gia_versati, 0.0)
+    prima, seconda = acconti(ft)
+    giugno = giorno_utile(date(year + 1, 6, 30))
+    return [
+        (giugno, 'Saldo %d' % year, saldo),
+        (giugno, '1° acconto %d' % (year + 1), prima),
+        (giorno_utile(date(year + 1, 11, 30)), '2° acconto %d' % (year + 1), seconda),
+    ]
+
+
 # ---------------------------------------------------------------------------
 def build_annual_pdf(year, data, previous, fiscale, settings, tax_fn, oggi=None):
     """Restituisce i byte del PDF. tax_fn e' _tax_forfettario dei report."""
@@ -200,7 +242,9 @@ def build_annual_pdf(year, data, previous, fiscale, settings, tax_fn, oggi=None)
 
     _sintesi(pdf, year, data, previous, tax, prev_tax, ft)
     _mese_per_mese(pdf, year, data)
-    _fiscale(pdf, year, data, tax, fiscale, tax_fn)
+    # Acconti versati durante l'anno, stimati sul fatturato dell'anno prima
+    gia_versati = sum(acconti(prev_tax)) if previous['total'] else 0.0
+    _fiscale(pdf, year, data, tax, fiscale, tax_fn, gia_versati)
     _clienti(pdf, year, data, previous, tax_fn)
     _contratti_spese(pdf, year, data)
     return bytes(pdf.output())
@@ -210,7 +254,7 @@ def _cover(pdf, year, data, tax, ft, nome, oggi):
     pdf.cover = True
     pdf.add_page()
     pdf.set_auto_page_break(False)
-    pdf.set_fill_color(*DARK)
+    pdf.set_fill_color(*BLUE)
     pdf.rect(0, 0, W, H, style='F')
 
     # Intestazione di chi emette il report, in alto a sinistra
@@ -432,7 +476,7 @@ def _mese_per_mese(pdf, year, data):
              'riepilogo mensile. Contributi e imposta sono una stima per competenza.')
 
 
-def _fiscale(pdf, year, data, tax, fiscale, tax_fn):
+def _fiscale(pdf, year, data, tax, fiscale, tax_fn, gia_versati=0.0):
     pdf.add_page()
     pdf.page_title('Regime forfettario e quanto tenere da parte')
     ft = fiscale['total']
@@ -457,7 +501,9 @@ def _fiscale(pdf, year, data, tax, fiscale, tax_fn):
 
     # Evidenza: quanto tenere da parte
     y = pdf.get_y() + 2
-    pdf.panel(M, y, col, 30, AMBER_BG)
+    versamenti = scadenze(year, ft, gia_versati)
+    alto = 30 + 8 + 5 * len(versamenti) + 13
+    pdf.panel(M, y, col, alto, AMBER_BG)
     pdf.set_xy(M + 5, y + 4)
     pdf.set_font('OS', '', 8)
     pdf.cell(col - 10, 4, 'Da tenere da parte per l\'anno fiscale %d' % year, new_x='LEFT', new_y='NEXT')
@@ -466,9 +512,32 @@ def _fiscale(pdf, year, data, tax, fiscale, tax_fn):
     pdf.set_font('OS', '', 7.5)
     pdf.set_text_color(*MUTED)
     pdf.cell(col - 10, 4, 'contributi %s + imposta %s'
-             % (eur(ft['contributi_inps']), eur(ft['imposta_sostitutiva'])))
+             % (eur(ft['contributi_inps']), eur(ft['imposta_sostitutiva'])),
+             new_x='LEFT', new_y='NEXT')
     pdf.set_text_color(*INK)
-    y_sx = y + 34
+
+    # Versamenti presunti: saldo e acconti alle scadenze ordinarie
+    pdf.ln(4)
+    pdf.set_x(M + 5)
+    pdf.set_font('OS', 'B', 8)
+    pdf.cell(col - 10, 5, 'Versamenti presunti', new_x='LEFT', new_y='NEXT')
+    for giorno, voce, importo in versamenti:
+        pdf.set_x(M + 5)
+        pdf.set_font('OS', 'B' if voce.startswith('Saldo') else '', 7.8)
+        pdf.cell(22, 5, giorno.strftime('%d/%m/%Y'))
+        pdf.cell(42, 5, voce)
+        pdf.cell(col - 10 - 64, 5, eur(importo), align='R', new_x='LEFT', new_y='NEXT')
+        pdf.set_x(M + 5)
+    pdf.set_font('OS', '', 6.6)
+    pdf.set_text_color(*MUTED)
+    nota = ('Il versamento di giugno si può fare entro il 30 luglio con lo 0,40%% in più. '
+            'Gli acconti anticipano le tasse del %d e si scalano da quanto accantonerai in quell\'anno'
+            % (year + 1))
+    nota += ('; il saldo è al netto di %s di acconti stimati già versati nel %d.'
+             % (eur(gia_versati), year) if gia_versati else '.')
+    pdf.multi_cell(col - 10, 3.2, nota, new_x='LEFT', new_y='NEXT')
+    pdf.set_text_color(*INK)
+    y_sx = y + alto + 4
 
     # Colonna destra: simulazione sull'anno di lavoro e anno fiscale
     x1, w1 = M + col + 12, W - 2 * M - col - 12
