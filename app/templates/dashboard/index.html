@@ -1,6 +1,19 @@
 {% extends "base.html" %}
 
 {% block content %}
+<div class="card border-0 shadow-sm mb-4 dashboard-brand" data-bs-theme="light">
+    <div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-3 py-3">
+        <img src="{{ url_for('static', filename='img/logo_dsc.png') }}" alt="DS Consulting - Soluzioni e servizi informatici"
+             style="height: 64px; max-width: 100%; width: auto;">
+        <div class="text-end" style="color: #03488d;">
+            <div class="fw-bold fs-5">Ciao {{ current_user.username }}</div>
+            <div class="small text-secondary">{{ APP_NAME }} v{{ APP_VERSION }}</div>
+        </div>
+    </div>
+</div>
+<style>
+    .dashboard-brand { background-color: #fff; border-left: 6px solid #03488d !important; }
+</style>
 <div class="row">
     <div class="col-lg-3 col-6">
         <div class="small-box text-bg-primary">

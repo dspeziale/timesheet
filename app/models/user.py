@@ -8,6 +8,13 @@ class User(UserMixin, db.Model):
     username = db.Column(db.String(64), index=True, unique=True, nullable=False)
     password_hash = db.Column(db.String(256), nullable=False)
     role = db.Column(db.String(20), default='Admin')
+    # Password provvisoria: al prossimo accesso va cambiata prima di proseguire
+    must_change_password = db.Column(db.Boolean, nullable=False, default=False,
+                                     server_default=db.false())
+
+    @property
+    def is_admin(self):
+        return (self.role or '').lower() == 'admin'
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
