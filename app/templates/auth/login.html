@@ -31,8 +31,17 @@
             box-shadow: 0 15px 35px rgba(0,0,0,0.08);
             border: none;
         }
+        .login-logo {
+            text-align: center;
+            margin-bottom: 28px;
+        }
+        .login-logo img {
+            width: 340px;
+            max-width: 100%;
+            height: auto;
+        }
         .card-header {
-            background-color: #0d6efd;
+            background-color: #03488d;
             color: white;
             border-top-left-radius: 12px !important;
             border-top-right-radius: 12px !important;
@@ -50,7 +59,17 @@
         }
         .input-group:focus-within .input-group-text,
         .input-group:focus-within .form-control {
-            border-color: #0d6efd;
+            border-color: #03488d;
+        }
+        .btn-brand {
+            background-color: #03488d;
+            border-color: #03488d;
+            color: #fff;
+        }
+        .btn-brand:hover, .btn-brand:focus {
+            background-color: #023a72;
+            border-color: #023a72;
+            color: #fff;
         }
         .login-footer {
             margin-top: 25px;
@@ -62,6 +81,9 @@
 </head>
 <body class="login-page">
     <div class="login-box">
+        <div class="login-logo">
+            <img src="{{ url_for('static', filename='img/logo_dsc.png') }}" alt="DS Consulting - Soluzioni e servizi informatici">
+        </div>
         <div class="card">
             <div class="card-header text-center">
                 <h1 class="m-0 fw-bold"><i class="bi bi-clock-history me-2"></i>{{ APP_NAME }}</h1>
@@ -100,7 +122,7 @@
                             </div>
                         </div>
                         <div class="col-6 text-end">
-                            <button type="submit" class="btn btn-primary btn-lg w-100 fw-bold shadow-sm">Accedi <i class="bi bi-box-arrow-in-right ms-1"></i></button>
+                            <button type="submit" class="btn btn-brand btn-lg w-100 fw-bold shadow-sm">Accedi <i class="bi bi-box-arrow-in-right ms-1"></i></button>
                         </div>
                     </div>
                 </form>
