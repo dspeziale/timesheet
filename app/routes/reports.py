@@ -42,22 +42,49 @@ def _weekdays_between(start, end):
     return count
 
 
-def _billable_days_span(last_worked, project, month_start, month_end, ferie_entries=None):
+def _per_day(entries):
+    """Somma delle giornate per data: [(data, giornate)] -> {data: giornate}."""
+    out = {}
+    for d, v in entries:
+        out[d] = out.get(d, 0.0) + float(v)
+    return out
+
+
+def _billable_days(eff_start, eff_end, worked=None, ferie=None):
+    """Giornate fatturabili tra due date, estremi inclusi (solo Lun-Ven).
+
+    Ogni giorno feriale vale quanto registrato: 1 per la giornata intera, 0,5
+    per la mezza (piu' voci nello stesso giorno si sommano, al massimo 1). Un
+    giorno feriale senza registrazioni conta come giornata intera, perche' si
+    fattura il periodo continuativo. Le ferie del giorno (anche 0,5) si tolgono.
+    worked e ferie: {data: giornate}.
+    """
+    worked, ferie = worked or {}, ferie or {}
+    if not eff_start or not eff_end or eff_end < eff_start:
+        return 0.0
+    totale = 0.0
+    d = eff_start
+    while d <= eff_end:
+        if d.weekday() < 5:
+            libero = max(1.0 - ferie.get(d, 0.0), 0.0)
+            totale += min(worked[d], libero) if d in worked else libero
+        d += timedelta(days=1)
+    return totale
+
+
+def _billable_days_span(last_worked, project, month_start, month_end, ferie_entries=None,
+                        worked=None):
     """Giorni fatturabili come giorni feriali (Lun-Ven) continuativi dall'inizio
     della commessa (o inizio mese) fino all'ultimo giorno effettivamente registrato
     nel mese. Non serve registrare ogni giorno: si fattura l'intero periodo lavorato.
     Il range e' ritagliato sull'inizio/fine commessa e sui confini del mese.
-    I giorni di ferie che cadono nel periodo vengono sottratti."""
+    I giorni di ferie che cadono nel periodo vengono sottratti e le mezze
+    giornate registrate valgono 0,5 (vedi _billable_days)."""
     eff_start = max(month_start, project.start_date) if project.start_date else month_start
     eff_end = min(last_worked, month_end)
     if project.end_date and project.end_date < eff_end:
         eff_end = project.end_date
-    days = _weekdays_between(eff_start, eff_end)
-    if ferie_entries:
-        for fdate, fdays in ferie_entries:
-            if eff_start <= fdate <= eff_end and fdate.weekday() < 5:
-                days -= fdays
-    return max(days, 0)
+    return _billable_days(eff_start, eff_end, worked, _per_day(ferie_entries or []))
 
 
 def _trasferta_expenses(timesheets):
@@ -125,6 +152,8 @@ def _group_by_customer(projects, month_start, month_end, ferie_entries, expenses
         g['codes'].append(it['project'].code)
         g['names'].append(it['project'].name)
         g['rates'].add(float(it['rate']))
+        for d, v in it.get('worked', {}).items():
+            g.setdefault('worked', {})[d] = g.get('worked', {}).get(d, 0.0) + v
 
     rows = []
     for g in by_customer.values():
@@ -134,11 +163,7 @@ def _group_by_customer(projects, month_start, month_end, ferie_entries, expenses
             for it in g['projects']
         )
         eff_end = min(month_end, max(it['last_worked'] for it in g['projects']))
-        days = _weekdays_between(eff_start, eff_end)
-        for fdate, fdays in ferie_entries:
-            if eff_start <= fdate <= eff_end and fdate.weekday() < 5:
-                days -= fdays
-        days = max(days, 0)
+        days = _billable_days(eff_start, eff_end, g.get('worked'), _per_day(ferie_entries))
 
         single_rate = next(iter(g['rates'])) if len(g['rates']) == 1 else None
         if single_rate is not None:
@@ -188,9 +213,12 @@ def _monthly_summary(year, month):
                 'customer': t.project.customer,
                 'rate': t.project.daily_rate,
                 'mondays': set(),
-                'last_worked': t.work_date
+                'last_worked': t.work_date,
+                'worked': {},  # {data: giornate registrate}, per le mezze giornate
             }
         per_project[pid]['mondays'].add(monday)
+        w = per_project[pid]['worked']
+        w[t.work_date] = w.get(t.work_date, 0.0) + float(t.days_worked)
         if t.work_date > per_project[pid]['last_worked']:
             per_project[pid]['last_worked'] = t.work_date
 
@@ -201,7 +229,8 @@ def _monthly_summary(year, month):
     projects = list(per_project.values())
     for item in projects:
         item['days'] = _billable_days_span(item['last_worked'], item['project'],
-                                           month_start, month_end, ferie_entries)
+                                           month_start, month_end, ferie_entries,
+                                           item['worked'])
         item['total'] = item['days'] * float(item['rate'])
 
     expense_rows = _trasferta_expenses(timesheets)
@@ -874,9 +903,14 @@ def export_pdf_week():
     else:
         # Nessuna commessa lavorata: fallback all'intero mese
         eff_start, eff_end = month_start, month_end
+    ferie_per_giorno = _per_day(ferie_all)
+    lavorati = _per_day((t.work_date, t.days_worked) for t in timesheets
+                        if not t.is_ferie and t.project)
     working_days_in_month = _weekdays_between(eff_start, eff_end)
     ferie_days = sum(d for fd, d in ferie_all if eff_start <= fd <= eff_end and fd.weekday() < 5)
-    giorni_lavorati = working_days_in_month - ferie_days
+    giorni_lavorati = _billable_days(eff_start, eff_end, lavorati, ferie_per_giorno)
+    # Giorni registrati come mezza giornata (senza ferie a coprire l'altra meta')
+    mezze_giornate = max(working_days_in_month - ferie_days - giorni_lavorati, 0)
 
     # --- Genera un vero PDF lato server (fpdf2: Python puro, compatibile serverless) ---
     def _lat(s):
@@ -947,6 +981,10 @@ def export_pdf_week():
         r = table.row()
         r.cell(_lat('Giorni di ferie'))
         r.cell('- ' + _num(ferie_days))
+        if mezze_giornate:
+            r = table.row()
+            r.cell(_lat('Mezze giornate (0,5 non lavorato)'))
+            r.cell('- ' + _num(mezze_giornate))
         r = table.row(style=bold)
         r.cell(_lat('GIORNI LAVORATI'))
         r.cell(_num(giorni_lavorati))
