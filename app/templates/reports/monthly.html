@@ -223,6 +223,11 @@
                         <td colspan="3"><i class="bi bi-calculator"></i> CALCOLI INTERMEDI</td>
                     </tr>
                     <tr>
+                        <td>Escluso dal calcolo (costi forfettari)</td>
+                        <td class="text-end text-primary">€ {{ tax_simulator.quota_esente|format_currency }}</td>
+                        <td class="text-muted small" style="font-style: italic;">Fatturato × {{ ((1 - tax_simulator.coeff_redditivita) * 100)|round(0)|int }}%: niente contributi né imposta</td>
+                    </tr>
+                    <tr>
                         <td>Reddito imponibile lordo</td>
                         <td class="text-end">€ {{ tax_simulator.reddito_imponibile_lordo|format_currency }}</td>
                         <td class="text-muted small" style="font-style: italic;">Fatturato × Coefficiente</td>

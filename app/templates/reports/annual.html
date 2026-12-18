@@ -224,13 +224,16 @@
                         <td class="text-end">{% if previous.total %}€ {{ previous.total|format_currency }}{% else %}–{% endif %}</td>
                         <td class="text-end">{{ delta(data.total, previous.total) }}</td>
                     </tr>
+                    {% set esente = ((1 - data.tax_rates.coeff_redditivita) * 100)|round(0)|int %}
                     {% for etichetta, chiave, classe in [
+                        ('Escluso dal calcolo (' ~ esente ~ '%)', 'quota_esente', 'text-primary'),
+                        ('Reddito imponibile (' ~ (100 - esente) ~ '%)', 'reddito_imponibile_lordo', 'text-muted'),
                         ('Contributi INPS', 'contributi_inps', 'text-danger'),
                         ('Imposta sostitutiva', 'imposta_sostitutiva', 'text-danger'),
                         ('Da tenere da parte', 'totale_da_pagare', 'fw-bold'),
                         ('Netto in tasca', 'netto_in_tasca', 'text-success fw-bold')] %}
                     <tr class="{{ 'table-success' if chiave == 'netto_in_tasca' else ('table-warning' if chiave == 'totale_da_pagare' else '') }}">
-                        <td class="{{ 'fw-bold' if chiave in ('netto_in_tasca', 'totale_da_pagare') else '' }}">{{ etichetta }}{% if chiave == 'totale_da_pagare' %} <span class="fw-normal small text-muted">(contributi + imposta)</span>{% endif %}</td>
+                        <td class="{{ 'fw-bold' if chiave in ('netto_in_tasca', 'totale_da_pagare') else '' }}">{{ etichetta }}{% if chiave == 'totale_da_pagare' %} <span class="fw-normal small text-muted">(contributi + imposta)</span>{% elif chiave == 'quota_esente' %} <span class="fw-normal small text-muted" title="Costi riconosciuti in modo forfettario: niente contributi né imposta">costi forfettari</span>{% endif %}</td>
                         {% for t in data.tax_months %}
                         <td class="text-end {{ classe }}">{% if t.fatturato_lordo %}{{ t[chiave]|format_currency }}{% else %}<span class="text-muted">–</span>{% endif %}</td>
                         {% endfor %}

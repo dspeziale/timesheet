@@ -404,7 +404,10 @@ def _mese_per_mese(pdf, year, data):
               + [num(data['days']), eur(data['total'], False), '100%'])
     righe.append(totale)
     stili.append(PANEL)
-    for etichetta, chiave, colore in (('Contributi INPS', 'contributi_inps', None),
+    esente = round((1 - data['tax_rates']['coeff_redditivita']) * 100)
+    for etichetta, chiave, colore in (('Escluso dal calcolo (%d%%)' % esente, 'quota_esente', None),
+                                      ('Reddito imponibile', 'reddito_imponibile_lordo', None),
+                                      ('Contributi INPS', 'contributi_inps', None),
                                       ('Imposta sostitutiva', 'imposta_sostitutiva', None),
                                       ('Da tenere da parte', 'totale_da_pagare', AMBER_BG),
                                       ('Netto in tasca', 'netto_in_tasca', GREEN_BG)):
@@ -463,6 +466,8 @@ def _fiscale(pdf, year, data, tax, fiscale, tax_fn):
     pdf.kicker('Simulazione sul fatturato %d' % year, x=x1, w=w1)
     righe = [
         ['Fatturato lordo', eur(tax['fatturato_lordo']), 'compensi + rimborsi spese'],
+        ['Escluso dal calcolo (costi forfettari)', eur(tax['quota_esente']),
+         'fatturato × %s, niente contributi né imposta' % pct((1 - tax['coeff_redditivita']) * 100, 0)],
         ['Reddito imponibile lordo', eur(tax['reddito_imponibile_lordo']),
          'fatturato × %s' % pct(tax['coeff_redditivita'] * 100, 0)],
         ['Contributi INPS', eur(tax['contributi_inps']),
@@ -477,7 +482,7 @@ def _fiscale(pdf, year, data, tax, fiscale, tax_fn):
          pct(tax['netto_in_tasca'] / tax['fatturato_lordo'] * 100) + ' del fatturato'
          if tax['fatturato_lordo'] else ''],
     ]
-    stili = [None] * 5 + [AMBER_BG, GREEN_BG]
+    stili = [None] * 6 + [AMBER_BG, GREEN_BG]
     pdf.set_x(x1)
     pdf.table(['Voce', 'Importo', 'Calcolo'], righe, (62, 34, w1 - 96),
               ('LEFT', 'RIGHT', 'LEFT'), stili=stili, size=7.5, x=x1)

@@ -242,6 +242,9 @@ def _tax_forfettario(fatturato_lordo):
         'aliquota_inps': aliquota_inps,
         'aliquota_imposta': aliquota_imposta,
         'reddito_imponibile_lordo': reddito_imponibile_lordo,
+        # Quota esclusa dal calcolo: i costi riconosciuti in modo forfettario
+        # (1 - coefficiente), su cui non si pagano ne' contributi ne' imposta.
+        'quota_esente': fatturato_lordo - reddito_imponibile_lordo,
         'contributi_inps': contributi_inps,
         'reddito_imponibile_fiscale': reddito_imponibile_fiscale,
         'imposta_sostitutiva': imposta_sostitutiva,
@@ -357,7 +360,8 @@ def _annual_summary(year):
 
     tax_months = [_tax_forfettario(v) for v in month_totals]
     tax_total = {k: sum(t[k] for t in tax_months)
-                 for k in ('fatturato_lordo', 'contributi_inps',
+                 for k in ('fatturato_lordo', 'quota_esente', 'reddito_imponibile_lordo',
+                           'contributi_inps',
                            'imposta_sostitutiva', 'totale_da_pagare', 'netto_in_tasca')}
 
     return {
@@ -550,6 +554,8 @@ def export_annual_excel():
             })
 
     voci_fiscali = (('Fatturato lordo', 'fatturato_lordo'),
+                    ('Escluso dal calcolo (costi forfettari)', 'quota_esente'),
+                    ('Reddito imponibile', 'reddito_imponibile_lordo'),
                     ('Contributi INPS', 'contributi_inps'),
                     ('Imposta sostitutiva', 'imposta_sostitutiva'),
                     ('Da tenere da parte', 'totale_da_pagare'),
