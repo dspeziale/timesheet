@@ -3,7 +3,7 @@ from flask_login import current_user, login_user, logout_user, login_required
 from urllib.parse import urlsplit
 from app import db
 from app.models.user import User
-from app.forms.auth_forms import LoginForm, ProfileForm
+from app.forms.auth_forms import LoginForm, ProfileForm, ChangePasswordForm
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -45,12 +45,33 @@ def init_admin():
 def profile():
     form = ProfileForm()
     if form.validate_on_submit():
-        current_user.username = form.username.data
-        if form.password.data:
-            current_user.set_password(form.password.data)
+        nuovo = form.username.data.strip()
+        altro = User.query.filter(User.username == nuovo, User.id != current_user.id).first()
+        if altro:
+            flash('Username già in uso.', 'danger')
+            return render_template('auth/profile.html', title='Profilo Utente', form=form)
+        current_user.username = nuovo
         db.session.commit()
         flash('Profilo aggiornato con successo.', 'success')
         return redirect(url_for('auth.profile'))
     elif request.method == 'GET':
         form.username.data = current_user.username
     return render_template('auth/profile.html', title='Profilo Utente', form=form)
+
+
+@auth_bp.route('/profile/password', methods=['GET', 'POST'])
+@login_required
+def change_password():
+    """Cambio password: chiede quella attuale e la nuova due volte."""
+    form = ChangePasswordForm()
+    if form.validate_on_submit():
+        if not current_user.check_password(form.current_password.data):
+            form.current_password.errors.append('La password attuale non è corretta.')
+        elif form.new_password.data == form.current_password.data:
+            form.new_password.errors.append('La nuova password deve essere diversa da quella attuale.')
+        else:
+            current_user.set_password(form.new_password.data)
+            db.session.commit()
+            flash('Password modificata con successo.', 'success')
+            return redirect(url_for('dashboard.index'))
+    return render_template('auth/change_password.html', title='Cambia password', form=form)

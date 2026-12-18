@@ -28,6 +28,23 @@
             right: 20px;
             z-index: 1050;
         }
+        /* Logo nella barra laterale: fascia bianca, perche' il logo e' blu */
+        .app-sidebar .sidebar-brand.brand-logo-strip {
+            background-color: #fff;
+            border-bottom: 3px solid #03488d;
+        }
+        .app-sidebar .brand-logo-strip .brand-link {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 6px 12px;
+            width: 100%;
+        }
+        .app-sidebar .brand-logo-strip img {
+            max-width: 100%;
+            max-height: 40px;
+            height: auto;
+        }
     </style>
 </head>
 <body class="layout-fixed sidebar-expand-lg bg-body-tertiary">
@@ -70,9 +87,9 @@
         
         <!-- Sidebar -->
         <aside class="app-sidebar bg-body-secondary shadow" data-bs-theme="dark">
-            <div class="sidebar-brand">
-                <a href="{{ url_for('dashboard.index') }}" class="brand-link">
-                    <span class="brand-text fw-light">{{ APP_NAME }}</span>
+            <div class="sidebar-brand brand-logo-strip" data-bs-theme="light">
+                <a href="{{ url_for('dashboard.index') }}" class="brand-link" title="{{ APP_NAME }}">
+                    <img src="{{ url_for('static', filename='img/logo_dsc.png') }}" alt="DS Consulting - {{ APP_NAME }}">
                 </a>
             </div>
             <div class="sidebar-wrapper">
@@ -139,6 +156,12 @@
                             <a href="{{ url_for('admin.holidays') }}" class="nav-link">
                                 <i class="nav-icon bi bi-calendar-heart"></i>
                                 <p>Festività</p>
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a href="{{ url_for('auth.change_password') }}" class="nav-link">
+                                <i class="nav-icon bi bi-key"></i>
+                                <p>Cambia password</p>
                             </a>
                         </li>
                         <li class="nav-header">Reportistica</li>

@@ -19,13 +19,9 @@
                         {% endfor %}
                     </div>
                     
-                    <div class="mb-4">
-                        {{ form.password.label(class="form-label fw-bold") }}
-                        {{ form.password(class="form-control", placeholder="Lascia vuoto per non modificare") }}
-                        {% for error in form.password.errors %}
-                            <div class="text-danger small mt-1">[{{ error }}]</div>
-                        {% endfor %}
-                    </div>
+                    <p class="mb-4">
+                        <a href="{{ url_for('auth.change_password') }}"><i class="bi bi-key"></i> Cambia password</a>
+                    </p>
                     
                     <div class="d-grid gap-2">
                         {{ form.submit(class="btn btn-primary btn-lg") }}
