@@ -1,10 +1,11 @@
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 
 from flask import Blueprint, render_template, redirect, url_for, flash, request
 from flask_login import login_required
 
 from app import db
 from app.models.fuel import FuelRefill
+from app.models.timesheet import TimesheetEntry
 from app.forms.fuel_forms import FuelRefillForm
 
 fuel_bp = Blueprint('fuel', __name__, url_prefix='/rifornimenti')
@@ -31,12 +32,19 @@ def _analyze(refills):
     liters_ok = True
     for r in refills:
         info = {'refill': r, 'liters': r.liters, 'km_since': None,
-                'cost_per_km': None, 'km_per_liter': None}
+                'cost_per_km': None, 'km_per_liter': None,
+                'days_since': None, 'km_per_day': None, 'prev_date': None}
         if prev is not None:
             km = r.odometer_km - prev.odometer_km
+            giorni = (r.date - prev.date).days
+            info['prev_date'] = prev.date
             if km > 0:
                 info['km_since'] = km
                 info['cost_per_km'] = float(r.amount) / km
+                if giorni > 0:
+                    # km al giorno nel tratto tra i due rifornimenti
+                    info['days_since'] = giorni
+                    info['km_per_day'] = km / giorni
 
         if last_full is not None:
             if r.liters is None:
@@ -74,6 +82,66 @@ def _stats(righe):
                       if litri else None),
         'km_per_liter': sum(consumi) / len(consumi) if consumi else None,
         'avg_amount': spesa / len(righe) if righe else None,
+        **_ritmo(righe, km),
+    }
+
+
+def _ritmo(righe, km):
+    """Km al giorno e intervalli tra un rifornimento e l'altro.
+
+    I km al giorno sono i km dei tratti divisi per i giorni di calendario che
+    coprono, quindi weekend e ferie compresi: e' la media reale.
+    """
+    tratti = [i for i in righe if i['days_since']]
+    giorni = sum(i['days_since'] for i in tratti)
+    km_tratti = sum(i['km_since'] for i in tratti)
+    per_giorno = [i['km_per_day'] for i in tratti]
+    return {
+        'days': giorni,
+        'km_per_day': km_tratti / giorni if giorni else None,
+        'max_km_per_day': max(per_giorno) if per_giorno else None,
+        'min_km_per_day': min(per_giorno) if per_giorno else None,
+        'avg_days_between': giorni / len(tratti) if tratti else None,
+        'avg_km_between': km_tratti / len(tratti) if tratti else None,
+        'span_start': min(i['prev_date'] for i in tratti) if tratti else None,
+        'span_end': max(i['refill'].date for i in tratti) if tratti else None,
+    }
+
+
+def _per_giornata_lavorata(stats):
+    """Km e carburante per giornata lavorata nel periodo coperto dai tratti,
+    con le giornate prese dal timesheet (ferie escluse)."""
+    if not stats.get('span_start') or not stats['km']:
+        return None
+    giornate = sum(float(e.days_worked) for e in TimesheetEntry.query.filter(
+        TimesheetEntry.work_date > stats['span_start'],
+        TimesheetEntry.work_date <= stats['span_end'],
+        TimesheetEntry.is_ferie.is_(False)).all())
+    if not giornate:
+        return None
+    return {
+        'giornate': giornate,
+        'km': stats['km'] / giornate,
+        'costo': (stats['cost_per_km'] * stats['km'] / giornate
+                  if stats['cost_per_km'] else None),
+    }
+
+
+def _previsioni(stats, ultimo):
+    """Proiezioni a partire dal ritmo dell'anno."""
+    if not stats.get('km_per_day'):
+        return None
+    km_anno = stats['km_per_day'] * 365
+    prossimo = None
+    if ultimo and stats.get('avg_days_between'):
+        prossimo = ultimo.date + timedelta(days=round(stats['avg_days_between']))
+    return {
+        'km_anno': km_anno,
+        'spesa_anno': km_anno * stats['cost_per_km'] if stats['cost_per_km'] else None,
+        'km_mese': stats['km_per_day'] * 30.4,
+        'prossimo': prossimo,
+        'prossimo_km': (ultimo.odometer_km + stats['avg_km_between']
+                        if ultimo and stats.get('avg_km_between') else None),
     }
 
 
@@ -120,14 +188,18 @@ def index():
         s['label'] = MESI_BREVI[m - 1]
         mesi.append(s)
 
+    stats = _stats(anno)
+    ultimo = tutti[-1] if tutti else None
     return render_template('fuel/index.html', title='Rifornimenti',
+                           lavoro=_per_giornata_lavorata(stats),
+                           previsioni=_previsioni(stats, ultimo),
                            year=year, anni=anni,
                            righe=list(reversed(anno)),
-                           stats=_stats(anno),
+                           stats=stats,
                            prev_stats=_stats(precedente),
                            stats_all=_stats(righe),
                            mesi=mesi,
-                           ultimo=tutti[-1] if tutti else None)
+                           ultimo=ultimo)
 
 
 @fuel_bp.route('/add', methods=['GET', 'POST'])

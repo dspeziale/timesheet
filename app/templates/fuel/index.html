@@ -72,6 +72,43 @@
 </div>
 
 {% if stats.count %}
+<div class="card card-success card-outline mt-4">
+    <div class="card-header"><h3 class="card-title mb-0"><i class="bi bi-speedometer2"></i> Ritmo e previsioni</h3></div>
+    <div class="card-body">
+        {% if stats.km_per_day %}
+        <div class="row g-3">
+            {{ tile('Km al giorno', dec(stats.km_per_day, 1) ~ ' km', delta(stats.km_per_day, prev_stats.km_per_day)) }}
+            {{ tile('Giorno più intenso / più tranquillo',
+                    dec(stats.max_km_per_day, 0) ~ ' / ' ~ dec(stats.min_km_per_day, 0) ~ ' km',
+                    'media per tratto tra rifornimenti') }}
+            {{ tile('Km al mese (stima)', km(previsioni.km_mese) ~ ' km', 'al ritmo attuale') }}
+            {{ tile('Proiezione annua', km(previsioni.km_anno) ~ ' km',
+                    ('€ ' ~ (previsioni.spesa_anno|format_currency) ~ ' di carburante') if previsioni.spesa_anno else '') }}
+            {{ tile('Ogni quanto fai benzina', dec(stats.avg_days_between, 0) ~ ' giorni',
+                    'ogni ' ~ km(stats.avg_km_between) ~ ' km in media') }}
+            {{ tile('Prossimo rifornimento',
+                    previsioni.prossimo.strftime('%d/%m/%Y') if previsioni.prossimo else '–',
+                    ('verso i ' ~ km(previsioni.prossimo_km) ~ ' km') if previsioni.prossimo_km else '') }}
+            {% if lavoro %}
+            {{ tile('Km per giornata lavorata', dec(lavoro.km, 1) ~ ' km',
+                    dec(lavoro.giornate, 1)|replace(',0', '') ~ ' giornate nel periodo (dal timesheet)') }}
+            {{ tile('Carburante per giornata lavorata',
+                    ('€ ' ~ (lavoro.costo|format_currency)) if lavoro.costo else '–',
+                    'costo al km × km per giornata') }}
+            {% endif %}
+        </div>
+        <p class="text-muted small mt-3 mb-0">
+            Km al giorno: km percorsi tra due rifornimenti divisi per i giorni di calendario trascorsi
+            ({{ stats.days }} giorni coperti dai rifornimenti del {{ year }}), quindi weekend e ferie compresi.
+            Le proiezioni applicano questo ritmo a un anno intero; il prossimo rifornimento è stimato
+            sull'intervallo medio tra un pieno e l'altro.
+        </p>
+        {% else %}
+        <p class="text-muted mb-0">Servono almeno due rifornimenti in date diverse per calcolare i km al giorno.</p>
+        {% endif %}
+    </div>
+</div>
+
 <div class="row">
     <div class="col-xl-6">
         <div class="card card-outline mt-4">
@@ -106,6 +143,7 @@
                         <th class="text-end">Rifornimenti</th>
                         <th class="text-end">Spesa</th>
                         <th class="text-end">Km percorsi</th>
+                        <th class="text-end">Km/giorno</th>
                         <th class="text-end">€/km</th>
                         <th class="text-end">Litri</th>
                         <th class="text-end">Prezzo medio €/l</th>
@@ -119,6 +157,7 @@
                         <td class="text-end">{{ m.count or '–' }}</td>
                         <td class="text-end">{% if m.count %}€ {{ m.spesa|format_currency }}{% else %}–{% endif %}</td>
                         <td class="text-end">{{ km(m.km) if m.km else '–' }}</td>
+                        <td class="text-end">{{ dec(m.km_per_day, 1) if m.km_per_day else '–' }}</td>
                         <td class="text-end">{{ dec(m.cost_per_km, 3) if m.cost_per_km else '–' }}</td>
                         <td class="text-end">{{ dec(m.liters) if m.liters else '–' }}</td>
                         <td class="text-end">{{ dec(m.avg_price, 3) if m.avg_price else '–' }}</td>
@@ -132,6 +171,7 @@
                         <td class="text-end">{{ stats.count }}</td>
                         <td class="text-end">€ {{ stats.spesa|format_currency }}</td>
                         <td class="text-end">{{ km(stats.km) }}</td>
+                        <td class="text-end">{{ dec(stats.km_per_day, 1) if stats.km_per_day else '–' }}</td>
                         <td class="text-end">{{ dec(stats.cost_per_km, 3) if stats.cost_per_km else '–' }}</td>
                         <td class="text-end">{{ dec(stats.liters) if stats.liters else '–' }}</td>
                         <td class="text-end">{{ dec(stats.avg_price, 3) if stats.avg_price else '–' }}</td>
@@ -141,7 +181,8 @@
             </table>
         </div>
         <p class="text-muted small mb-0">
-            Km percorsi: differenza di contachilometri con il rifornimento precedente. Costo al km: importo
+            Km percorsi: differenza di contachilometri con il rifornimento precedente; i km di un tratto
+            sono attribuiti al mese del rifornimento che lo chiude. Costo al km: importo
             del rifornimento diviso i km fatti prima di farlo. Consumo: km tra due pieni divisi per i litri
             messi, quindi solo quando il prezzo al litro è indicato.
         </p>
@@ -159,6 +200,8 @@
                         <th>Data</th>
                         <th class="text-end">Contachilometri</th>
                         <th class="text-end">Km fatti</th>
+                        <th class="text-end">Giorni</th>
+                        <th class="text-end">Km/giorno</th>
                         <th class="text-end">Importo</th>
                         <th class="text-end">€/l</th>
                         <th class="text-end">Litri</th>
@@ -176,6 +219,8 @@
                         <td>{{ r.date|ita_day }} {{ r.date.strftime('%d/%m/%Y') }}</td>
                         <td class="text-end">{{ km(r.odometer_km) }}</td>
                         <td class="text-end">{{ km(i.km_since) if i.km_since else '–' }}</td>
+                        <td class="text-end">{{ i.days_since or '–' }}</td>
+                        <td class="text-end">{{ dec(i.km_per_day, 1) if i.km_per_day else '–' }}</td>
                         <td class="text-end fw-semibold">€ {{ r.amount|format_currency }}</td>
                         <td class="text-end">{{ dec(r.price_per_liter|float, 3) if r.price_per_liter else '–' }}</td>
                         <td class="text-end">{{ dec(i.liters) if i.liters else '–' }}</td>
@@ -192,7 +237,7 @@
                         </td>
                     </tr>
                     {% else %}
-                    <tr><td colspan="11" class="text-center">Nessun rifornimento nel {{ year }}.</td></tr>
+                    <tr><td colspan="13" class="text-center">Nessun rifornimento nel {{ year }}.</td></tr>
                     {% endfor %}
                 </tbody>
             </table>
