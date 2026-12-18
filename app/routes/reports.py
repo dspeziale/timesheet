@@ -257,6 +257,38 @@ MESI_BREVI = ('Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu',
               'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic')
 
 
+def _theoretical_days(year, projects):
+    """Giornate lavorative teoriche dell'anno nel periodo coperto dai contratti.
+
+    Conta i giorni da lunedi' a venerdi' in cui almeno un contratto e' in
+    vigore (un contratto senza scadenza vale fino al 31/12), tolte le
+    festivita' nazionali e quelle registrate nella tabella Festivita'.
+    Ferie e assenze non vengono tolte: sono la differenza con i fatturati.
+    """
+    from app.models.holiday import Holiday
+    from app.utils.holidays import national_holidays
+
+    inizio_anno, fine_anno = date_cls(year, 1, 1), date_cls(year, 12, 31)
+    festivi = {g for g, _ in national_holidays(year)}
+    festivi |= {h.date for h in Holiday.query.filter(
+        Holiday.date >= inizio_anno, Holiday.date <= fine_anno).all()}
+
+    giorni = set()
+    for p in projects:
+        dal = max(p.start_date or inizio_anno, inizio_anno)
+        al = min(p.end_date or fine_anno, fine_anno)
+        d = dal
+        while d <= al:
+            if d.weekday() < 5 and d not in festivi:
+                giorni.add(d)
+            d += timedelta(days=1)
+    return {
+        'days': len(giorni),
+        'start': min(giorni) if giorni else None,
+        'end': max(giorni) if giorni else None,
+    }
+
+
 def _annual_summary(year):
     """Riepilogo dell'anno per cliente, costruito sommando i riepiloghi mensili.
 
@@ -364,15 +396,23 @@ def _annual_summary(year):
                            'contributi_inps',
                            'imposta_sostitutiva', 'totale_da_pagare', 'netto_in_tasca')}
 
+    contratti = [k['project'] for c in rows for k in c['contracts']]
+    teoriche = _theoretical_days(year, contratti)
+    giorni = sum(c['days'] for c in rows)
+
     return {
         'year': year,
         'rows': rows,
+        'theoretical_days': teoriche['days'],
+        'theoretical_start': teoriche['start'],
+        'theoretical_end': teoriche['end'],
+        'days_coverage': giorni / teoriche['days'] * 100 if teoriche['days'] else 0.0,
         'month_totals': month_totals,
         'tax_months': tax_months,
         'expense_rows': sorted(expense_rows, key=lambda r: r['date']),
         'tax_total': tax_total,
         'tax_rates': tax_months[0] if tax_months else None,
-        'days': sum(c['days'] for c in rows),
+        'days': giorni,
         'compensi': sum(c['compensi'] for c in rows),
         'expenses': sum(c['expenses'] for c in rows),
         'total': grand_total,

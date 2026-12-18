@@ -246,7 +246,8 @@ def _cover(pdf, year, data, tax, ft, nome, oggi):
     riga(cy - 22, eur0(data['total']), 'OS', 28, 14, WHITE, 'B')
     riga(cy - 2, 'Da tenere da parte · anno fiscale %d' % year, 'OSL', 9, 5, (190, 225, 200))
     riga(cy + 4, eur0(ft['totale_da_pagare']), 'OSS', 16, 8, (190, 225, 200))
-    riga(cy + 18, '%s giornate · netto stimato %s' % (num(data['days']), eur0(tax['netto_in_tasca'])),
+    riga(cy + 18, '%s / %d giornate · netto stimato %s'
+         % (num(data['days']), data['theoretical_days'], eur0(tax['netto_in_tasca'])),
          'OSL', 9, 5, (190, 200, 205))
 
     # Titolo in basso a sinistra
@@ -279,10 +280,15 @@ def _sintesi(pdf, year, data, previous, tax, prev_tax, ft):
     var = variazione(data['total'], previous['total'])
     migliore = max(range(12), key=lambda i: data['month_totals'][i])
 
-    testo = ('Nel %d il fatturato è stato di %s, per %s giornate lavorate su %d mesi e %d '
+    testo = ('Nel %d il fatturato è stato di %s, per %s giornate fatturate su %d mesi e %d '
              'client%s, con una tariffa media effettiva di %s al giorno.'
              % (year, eur(data['total']), num(data['days']), mesi_fatturati, clienti,
                 'e' if clienti == 1 else 'i', eur(avg)))
+    if data['theoretical_days']:
+        testo += (' Le giornate lavorative teoriche dal %s al %s, festività escluse, erano %d: '
+                  'ne sono state fatturate il %s.'
+                  % (data['theoretical_start'].strftime('%d/%m'), data['theoretical_end'].strftime('%d/%m'),
+                     data['theoretical_days'], pct(data['days_coverage'])))
     if var is not None:
         testo += (' Rispetto al %d il fatturato è %s del %s.'
                   % (year - 1, 'cresciuto' if var >= 0 else 'diminuito', pct(abs(var))))
@@ -306,7 +312,8 @@ def _sintesi(pdf, year, data, previous, tax, prev_tax, ft):
     x0, w0 = M + col + 12, W - 2 * M - col - 12
     tiles = (
         ('Fatturato', eur0(data['total']), variazione(data['total'], previous['total'])),
-        ('Giornate', num(data['days']), variazione(data['days'], previous['days'])),
+        ('Giornate fatturate / teoriche', '%s / %d' % (num(data['days']), data['theoretical_days']),
+         variazione(data['days'], previous['days'])),
         ('Tariffa media', eur(avg), variazione(avg, prev_avg)),
         ('Spese di trasferta', eur0(data['expenses']), variazione(data['expenses'], previous['expenses'])),
         ('Da tenere da parte', eur0(tax['totale_da_pagare']),
@@ -349,6 +356,9 @@ def _sintesi(pdf, year, data, previous, tax, prev_tax, ft):
             ('Compensi', data['compensi'], previous['compensi'], eur),
             ('Spese di trasferta', data['expenses'], previous['expenses'], eur),
             ('Giornate fatturate', data['days'], previous['days'], num),
+            ('Giornate teoriche (feriali meno festività)', data['theoretical_days'],
+             previous['theoretical_days'], num),
+            ('Giornate fatturate su teoriche', data['days_coverage'], previous['days_coverage'], pct),
             ('Tariffa media effettiva', avg, prev_avg, eur),
             ('Netto stimato', tax['netto_in_tasca'], prev_tax['netto_in_tasca'], eur)):
         v = variazione(cur, prev)

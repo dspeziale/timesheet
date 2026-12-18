@@ -44,7 +44,7 @@
             <div class="col-6 col-lg-3">
                 <div class="border rounded p-3 h-100">
                     <div class="text-muted small">Giornate fatturate</div>
-                    <div class="fs-4 fw-bold">{{ '%g'|format(data.days) }}</div>
+                    <div class="fs-4 fw-bold">{{ '%g'|format(data.days) }}{% if data.theoretical_days %} <span class="fs-6 fw-normal text-muted">/ {{ data.theoretical_days }} teoriche ({{ data.days_coverage|round(1) }}%)</span>{% endif %}</div>
                     <div class="small">{{ delta(data.days, previous.days) }} <span class="text-muted">vs {{ year - 1 }} ({{ '%g'|format(previous.days) }})</span></div>
                 </div>
             </div>
